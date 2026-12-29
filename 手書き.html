@@ -1,0 +1,699 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>マルチ言語 手書き漢字認識テスター | 漢検1級・JIS第3/4水準</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Inter, Noto Sans JP, Noto Serif JP -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;700&family=Noto+Serif+JP:wght@400;600;700&display=swap" rel="stylesheet">
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Inter"', '"Noto Sans JP"', 'sans-serif'],
+            mincho: ['"Hiragino Mincho ProN"', '"Yu Mincho"', '"Noto Serif JP"', 'serif'],
+            gothic: ['"Hiragino Kaku Gothic ProN"', '"Yu Gothic"', '"Noto Sans JP"', 'sans-serif'],
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    /* 漢字練習帳（十字リーダー）背景 */
+    .kanji-grid {
+      background-color: #ffffff;
+      position: relative;
+    }
+    .kanji-grid::before,
+    .kanji-grid::after {
+      content: "";
+      position: absolute;
+      pointer-events: none;
+      z-index: 1;
+    }
+    .kanji-grid::before {
+      top: 50%;
+      left: 0;
+      right: 0;
+      border-top: 1.5px dashed rgba(220, 38, 38, 0.35);
+      transform: translateY(-50%);
+    }
+    .kanji-grid::after {
+      left: 50%;
+      top: 0;
+      bottom: 0;
+      border-left: 1.5px dashed rgba(220, 38, 38, 0.35);
+      transform: translateX(-50%);
+    }
+    canvas#drawCanvas {
+      touch-action: none;
+      cursor: crosshair;
+      position: relative;
+      z-index: 2;
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    .custom-scroll::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    .custom-scroll::-webkit-scrollbar-thumb {
+      background: #cbd5e1;
+      border-radius: 9999px;
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen font-sans antialiased">
+
+  <!-- Toast Notification -->
+  <div id="toast" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 pointer-events-none opacity-0 transition-opacity duration-200 bg-slate-900 text-white text-sm font-medium px-4 py-2.5 rounded-full shadow-lg flex items-center gap-2">
+    <svg class="w-4 h-4 text-emerald-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path>
+    </svg>
+    <span id="toastMessage">コピーしました</span>
+  </div>
+
+  <!-- Main Container -->
+  <div class="max-w-6xl mx-auto px-4 py-6 sm:py-8">
+
+    <!-- Main 2-Column Layout -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+
+      <!-- Left Column: Drawing Pad & Controls -->
+      <section class="lg:col-span-5 flex flex-col gap-4">
+
+        <!-- Canvas Card -->
+        <div class="bg-white rounded-2xl p-3 sm:p-4 shadow-sm border border-slate-200">
+          <div class="relative w-full aspect-square max-w-[420px] mx-auto rounded-xl border-2 border-red-300/80 overflow-hidden kanji-grid shadow-inner">
+            <canvas id="drawCanvas"></canvas>
+          </div>
+
+          <!-- Canvas Controls Bar -->
+          <div class="mt-3 flex items-center justify-end gap-2 text-xs text-slate-500 px-1">
+            <label for="penSize" class="font-semibold text-slate-500">太さ</label>
+            <input id="penSize" type="range" min="3" max="14" value="7" class="w-20 accent-slate-800">
+            <span id="penSizeVal" class="font-mono text-slate-700 w-4 text-right">7</span>
+          </div>
+        </div>
+
+        <!-- Action Buttons -->
+        <div class="grid grid-cols-2 gap-2.5">
+          <button id="undoBtn" type="button" class="flex items-center justify-center gap-1.5 bg-white hover:bg-slate-50 active:bg-slate-100 text-slate-700 font-semibold text-sm py-3 px-3 rounded-xl border border-slate-200 shadow-sm transition">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10h10a5 5 0 015 5v2M3 10l4-4m-4 4l4 4"></path>
+            </svg>
+            戻す
+          </button>
+
+          <button id="clearBtn" type="button" class="flex items-center justify-center gap-1.5 bg-white hover:bg-red-50 active:bg-red-100 text-red-600 font-semibold text-sm py-3 px-3 rounded-xl border border-slate-200 shadow-sm transition">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path>
+            </svg>
+            クリア
+          </button>
+        </div>
+
+        <!-- Selected Character Preview Card -->
+        <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-200">
+          <div class="flex items-center justify-end mb-3">
+            <div class="inline-flex rounded-lg bg-slate-100 p-0.5 border border-slate-200 text-xs font-semibold">
+              <button id="fontMinchoBtn" type="button" class="px-2.5 py-1 rounded-md bg-white text-slate-900 shadow-sm transition">明朝体</button>
+              <button id="fontGothicBtn" type="button" class="px-2.5 py-1 rounded-md text-slate-500 hover:text-slate-800 transition">ゴシック</button>
+            </div>
+          </div>
+
+          <div class="flex items-start gap-4">
+            <div id="previewCharBox" class="w-24 h-24 shrink-0 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-center text-6xl font-mincho text-slate-900 select-all">
+              —
+            </div>
+            <div class="min-w-0 flex-1 space-y-2">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span id="previewUnicode" class="font-mono text-xs font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">U+----</span>
+              </div>
+              <div id="externalLinks" class="flex flex-wrap gap-x-3 gap-y-1 pt-0.5 opacity-40 pointer-events-none">
+                <a id="linkWiktionary" href="#" target="_blank" rel="noopener noreferrer" class="text-xs font-medium text-blue-600 hover:underline">Wiktionary ↗</a>
+                <a id="linkZiTools" href="#" target="_blank" rel="noopener noreferrer" class="text-xs font-medium text-blue-600 hover:underline">zi.tools ↗</a>
+                <a id="linkJitenon" href="#" target="_blank" rel="noopener noreferrer" class="text-xs font-medium text-blue-600 hover:underline">漢字辞典 ↗</a>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Column: Merged Results, Per-Language Comparison & JSON Inspector -->
+      <section class="lg:col-span-7 flex flex-col gap-4">
+
+        <!-- Error / CORS Notice Box -->
+        <div id="errorBox" class="hidden bg-red-50 border border-red-200 rounded-2xl p-4 text-sm text-red-800">
+          <div class="font-bold flex items-center gap-1.5 mb-1">
+            <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>
+            </svg>
+            <span id="errorTitle">一部の認識リクエストに失敗しました</span>
+          </div>
+          <p id="errorDesc" class="text-xs text-red-700 leading-relaxed"></p>
+        </div>
+
+        <!-- Results Card -->
+        <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 flex-1 flex flex-col">
+
+          <!-- Merged Candidates View -->
+          <div id="mergedView">
+            <div id="mergedCountBar" class="hidden flex items-center justify-end text-xs text-slate-500 mb-2">
+              <span id="latencyBadge" class="hidden text-[11px] font-mono text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full">-- ms</span>
+            </div>
+
+            <div id="mergedGrid" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5"></div>
+          </div>
+
+        </div>
+
+        <!-- Collapsible Raw JSON Inspector -->
+        <details class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+          <summary class="px-4 py-3 text-xs font-semibold text-slate-600 cursor-pointer hover:bg-slate-50 select-none flex items-center justify-between">
+            <span>API レスポンス生データ (各言語JSON) を確認</span>
+            <span class="text-slate-400">展開 / 閉じる</span>
+          </summary>
+          <div class="border-t border-slate-100 bg-slate-900 p-3 max-h-72 overflow-auto custom-scroll">
+            <pre id="rawJsonOutput" class="text-[11px] font-mono text-emerald-300 whitespace-pre-wrap break-all">// まだリクエストはありません</pre>
+          </div>
+        </details>
+
+      </section>
+    </div>
+  </div>
+
+  <script>
+    /**
+     * Multi-Language Google Input Tools Handwriting Recognition Tester
+     * Weighted Reciprocal-Rank Scoring:
+     *   ja:      10 / n
+     *   zh-Hant:  8 / n
+     *   zh-Hans:  2 / n
+     * (n = 1-indexed rank in each language's candidate list)
+     */
+    const API_ENDPOINT = "https://www.google.com.tw/inputtools/request?ime=handwriting&app=mobilesearch&cs=1&oe=UTF-8";
+    const MAX_RESULTS_PER_LANG = 20;
+
+    const LANG_WEIGHTS = {
+      "ja": 10,
+      "zh-Hant": 8,
+      "zh-Hans": 2
+    };
+
+    const LANG_META = {
+      "ja": {
+        label: "ja",
+        badgeClass: "bg-indigo-100 text-indigo-800 border-indigo-200",
+        dotClass: "bg-indigo-500",
+        textClass: "text-indigo-700"
+      },
+      "zh-Hant": {
+        label: "zh-Hant",
+        badgeClass: "bg-amber-100 text-amber-800 border-amber-200",
+        dotClass: "bg-amber-500",
+        textClass: "text-amber-700"
+      },
+      "zh-Hans": {
+        label: "zh-Hans",
+        badgeClass: "bg-emerald-100 text-emerald-800 border-emerald-200",
+        dotClass: "bg-emerald-500",
+        textClass: "text-emerald-700"
+      }
+    };
+
+    // DOM References
+    const canvas = document.getElementById("drawCanvas");
+    const ctx = canvas.getContext("2d");
+    const penSizeInput = document.getElementById("penSize");
+    const penSizeVal = document.getElementById("penSizeVal");
+
+    const undoBtn = document.getElementById("undoBtn");
+    const clearBtn = document.getElementById("clearBtn");
+
+    const latencyBadge = document.getElementById("latencyBadge");
+
+    const errorBox = document.getElementById("errorBox");
+    const errorTitle = document.getElementById("errorTitle");
+    const errorDesc = document.getElementById("errorDesc");
+
+    const fontMinchoBtn = document.getElementById("fontMinchoBtn");
+    const fontGothicBtn = document.getElementById("fontGothicBtn");
+    const previewCharBox = document.getElementById("previewCharBox");
+    const previewUnicode = document.getElementById("previewUnicode");
+    const externalLinks = document.getElementById("externalLinks");
+    const linkWiktionary = document.getElementById("linkWiktionary");
+    const linkZiTools = document.getElementById("linkZiTools");
+    const linkJitenon = document.getElementById("linkJitenon");
+
+    const mergedCountBar = document.getElementById("mergedCountBar");
+    const mergedGrid = document.getElementById("mergedGrid");
+
+    const rawJsonOutput = document.getElementById("rawJsonOutput");
+    const toast = document.getElementById("toast");
+    const toastMessage = document.getElementById("toastMessage");
+
+    // App State
+    let currentFontClass = "font-mincho";
+    let strokes = [];
+    let currentStroke = null;
+    let isDrawing = false;
+    let drawStartTime = 0;
+    let autoTimer = null;
+    let logicalWidth = 400;
+    let logicalHeight = 400;
+
+    let lastLangResults = {
+      "ja": null,
+      "zh-Hant": null,
+      "zh-Hans": null
+    };
+
+    // Canvas resize with DPR
+    function resizeCanvas() {
+      const rect = canvas.parentElement.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      logicalWidth = Math.max(100, Math.round(rect.width));
+      logicalHeight = Math.max(100, Math.round(rect.height));
+
+      canvas.width = logicalWidth * dpr;
+      canvas.height = logicalHeight * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      redrawStrokes();
+    }
+
+    function redrawStrokes() {
+      ctx.clearRect(0, 0, logicalWidth, logicalHeight);
+      ctx.strokeStyle = "#0f172a";
+      ctx.lineWidth = Number(penSizeInput.value);
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+
+      for (const stroke of strokes) {
+        const [xs, ys] = stroke;
+        if (!xs || xs.length === 0) continue;
+        ctx.beginPath();
+        ctx.moveTo(xs[0], ys[0]);
+        if (xs.length === 1) {
+          ctx.lineTo(xs[0] + 0.1, ys[0] + 0.1);
+        } else {
+          for (let i = 1; i < xs.length; i++) {
+            ctx.lineTo(xs[i], ys[i]);
+          }
+        }
+        ctx.stroke();
+      }
+    }
+
+    function getPointerPos(e) {
+      const rect = canvas.getBoundingClientRect();
+      return {
+        x: Math.round(e.clientX - rect.left),
+        y: Math.round(e.clientY - rect.top)
+      };
+    }
+
+    canvas.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      canvas.setPointerCapture(e.pointerId);
+      clearTimeout(autoTimer);
+
+      const { x, y } = getPointerPos(e);
+      if (strokes.length === 0) drawStartTime = Date.now();
+      const t = Math.max(0, Date.now() - drawStartTime);
+
+      isDrawing = true;
+      currentStroke = [[x], [y], [t]];
+      strokes.push(currentStroke);
+      redrawStrokes();
+    });
+
+    canvas.addEventListener("pointermove", (e) => {
+      if (!isDrawing || !currentStroke) return;
+      e.preventDefault();
+
+      const { x, y } = getPointerPos(e);
+      const t = Math.max(0, Date.now() - drawStartTime);
+      const [xs, ys, ts] = currentStroke;
+
+      if (xs[xs.length - 1] !== x || ys[ys.length - 1] !== y) {
+        xs.push(x);
+        ys.push(y);
+        ts.push(t);
+        redrawStrokes();
+      }
+    });
+
+    function endDrawing(e) {
+      if (!isDrawing) return;
+      isDrawing = false;
+      currentStroke = null;
+      if (e && canvas.hasPointerCapture(e.pointerId)) {
+        canvas.releasePointerCapture(e.pointerId);
+      }
+
+      if (strokes.length > 0) {
+        clearTimeout(autoTimer);
+        autoTimer = setTimeout(recognizeAllLanguages, 450);
+      }
+    }
+
+    canvas.addEventListener("pointerup", endDrawing);
+    canvas.addEventListener("pointercancel", endDrawing);
+
+    // Controls
+    penSizeInput.addEventListener("input", () => {
+      penSizeVal.textContent = penSizeInput.value;
+      redrawStrokes();
+    });
+
+    undoBtn.addEventListener("click", () => {
+      clearTimeout(autoTimer);
+      if (strokes.length === 0) return;
+      strokes.pop();
+      redrawStrokes();
+      if (strokes.length === 0) {
+        resetResultsUI();
+      } else {
+        autoTimer = setTimeout(recognizeAllLanguages, 300);
+      }
+    });
+
+    clearBtn.addEventListener("click", () => {
+      clearTimeout(autoTimer);
+      strokes = [];
+      currentStroke = null;
+      drawStartTime = 0;
+      redrawStrokes();
+      resetResultsUI();
+    });
+
+    // Font Switcher
+    function setFontMode(mode) {
+      currentFontClass = mode === "gothic" ? "font-gothic" : "font-mincho";
+      if (mode === "gothic") {
+        fontGothicBtn.className = "px-2.5 py-1 rounded-md bg-white text-slate-900 shadow-sm transition";
+        fontMinchoBtn.className = "px-2.5 py-1 rounded-md text-slate-500 hover:text-slate-800 transition";
+        previewCharBox.classList.remove("font-mincho");
+        previewCharBox.classList.add("font-gothic");
+      } else {
+        fontMinchoBtn.className = "px-2.5 py-1 rounded-md bg-white text-slate-900 shadow-sm transition";
+        fontGothicBtn.className = "px-2.5 py-1 rounded-md text-slate-500 hover:text-slate-800 transition";
+        previewCharBox.classList.remove("font-gothic");
+        previewCharBox.classList.add("font-mincho");
+      }
+      renderAllViews();
+    }
+
+    fontMinchoBtn.addEventListener("click", () => setFontMode("mincho"));
+    fontGothicBtn.addEventListener("click", () => setFontMode("gothic"));
+
+    // Helpers
+    function getUnicodeHex(str) {
+      const codePoint = str.codePointAt(0);
+      if (codePoint === undefined) return "U+----";
+      return "U+" + codePoint.toString(16).toUpperCase().padStart(4, "0");
+    }
+
+    function isSingleChar(str) {
+      return [...str].length === 1;
+    }
+
+    function formatScore(val) {
+      return Number(val).toFixed(2);
+    }
+
+    let toastTimer = null;
+    function showToast(msg) {
+      toastMessage.textContent = msg;
+      toast.classList.remove("opacity-0");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toast.classList.add("opacity-0"), 1800);
+    }
+
+    function copyText(text) {
+      const textarea = document.createElement("textarea");
+      textarea.value = text;
+      textarea.style.position = "fixed";
+      textarea.style.opacity = "0";
+      document.body.appendChild(textarea);
+      textarea.select();
+      try {
+        document.execCommand("copy");
+        showToast(`「${text}」をコピーしました`);
+      } catch (err) {
+        showToast("コピーに失敗しました");
+      } finally {
+        document.body.removeChild(textarea);
+      }
+    }
+
+    function inspectCandidate(char, langsInfo, totalScore, bestRank, shouldCopy = true) {
+      previewCharBox.textContent = char;
+      previewUnicode.textContent = getUnicodeHex(char);
+
+      const encoded = encodeURIComponent(char);
+      linkWiktionary.href = `https://ja.wiktionary.org/wiki/${encoded}`;
+      linkZiTools.href = `https://zi.tools/zi/${encoded}`;
+      linkJitenon.href = `https://kanji.jitenon.jp/cat/search.php?getdata=${encoded}&search=fpart`;
+      externalLinks.classList.remove("opacity-40", "pointer-events-none");
+
+      if (shouldCopy) copyText(char);
+    }
+
+    function resetResultsUI() {
+      lastLangResults = { "ja": null, "zh-Hant": null, "zh-Hans": null };
+      errorBox.classList.add("hidden");
+      latencyBadge.classList.add("hidden");
+      mergedCountBar.classList.add("hidden");
+      mergedGrid.innerHTML = "";
+
+      previewCharBox.textContent = "—";
+      previewUnicode.textContent = "U+----";
+      externalLinks.classList.add("opacity-40", "pointer-events-none");
+      rawJsonOutput.textContent = "// まだリクエストはありません";
+    }
+
+    // Fetch single language
+    async function fetchHandwritingForLang(lang) {
+      const payload = {
+        options: "enable_pre_space",
+        requests: [
+          {
+            writing_guide: {
+              writing_area_width: logicalWidth,
+              writing_area_height: logicalHeight
+            },
+            ink: strokes,
+            language: lang,
+            max_num_results: MAX_RESULTS_PER_LANG
+          }
+        ]
+      };
+
+      const res = await fetch(API_ENDPOINT, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+
+      if (!res.ok) {
+        throw new Error(`${lang}: HTTP ${res.status}`);
+      }
+
+      const data = await res.json();
+      if (data[0] !== "SUCCESS" || !Array.isArray(data[1]?.[0]?.[1])) {
+        throw new Error(`${lang}: 予期しないレスポンス (${data[0]})`);
+      }
+
+      return {
+        lang,
+        candidates: data[1][0][1],
+        raw: data
+      };
+    }
+
+    // Parallel fetch for all enabled languages
+    async function recognizeAllLanguages() {
+      if (strokes.length === 0) {
+        return;
+      }
+
+      const enabledLangs = ["ja", "zh-Hant", "zh-Hans"];
+
+      errorBox.classList.add("hidden");
+      const startTime = performance.now();
+
+      lastLangResults = { "ja": null, "zh-Hant": null, "zh-Hans": null };
+
+      const settled = await Promise.allSettled(
+        enabledLangs.map(lang => fetchHandwritingForLang(lang))
+      );
+
+      const elapsed = Math.round(performance.now() - startTime);
+      latencyBadge.textContent = `${elapsed} ms`;
+      latencyBadge.classList.remove("hidden");
+
+      const errors = [];
+      const rawDebug = {};
+      let successCount = 0;
+
+      settled.forEach((result, i) => {
+        const lang = enabledLangs[i];
+        if (result.status === "fulfilled") {
+          successCount++;
+          lastLangResults[lang] = result.value.candidates;
+          rawDebug[lang] = result.value.raw;
+        } else {
+          lastLangResults[lang] = [];
+          rawDebug[lang] = { error: result.reason?.message || String(result.reason) };
+          errors.push(result.reason?.message || `${lang} エラー`);
+        }
+      });
+
+      rawJsonOutput.textContent = JSON.stringify(rawDebug, null, 2);
+
+      if (errors.length > 0) {
+        errorTitle.textContent = successCount === 0
+          ? "すべての言語で認識リクエストに失敗しました"
+          : `一部の言語でエラーが発生しました (${errors.length}/${enabledLangs.length})`;
+        errorDesc.textContent = `${errors.join(" / ")} — CORS制限やネットワーク環境によりGoogle Input Tools APIへ直接アクセスできない場合は、Firebase Functions等の軽量プロキシを経由してください。`;
+        errorBox.classList.remove("hidden");
+      }
+
+      if (successCount > 0) {
+        renderAllViews(true);
+      }
+    }
+
+    /**
+     * Build merged & deduplicated list using weighted reciprocal-rank formula:
+     *   ja rank n      => 10 / n
+     *   zh-Hant rank n =>  8 / n
+     *   zh-Hans rank n =>  2 / n
+     */
+    function buildMergedCandidates() {
+      const map = new Map();
+
+      ["ja", "zh-Hant", "zh-Hans"].forEach(lang => {
+        const list = lastLangResults[lang];
+        if (!Array.isArray(list)) return;
+        const weight = LANG_WEIGHTS[lang] || 0;
+
+        list.forEach((char, idx) => {
+          if (!isSingleChar(char)) return;
+          const rank = idx + 1; // 1-indexed
+          const points = weight / rank;
+
+          if (!map.has(char)) {
+            map.set(char, {
+              char,
+              langs: [],
+              bestRank: rank,
+              totalScore: 0
+            });
+          }
+          const entry = map.get(char);
+          // Count each language once per character (highest rank if duplicated)
+          if (!entry.langs.some(l => l.lang === lang)) {
+            entry.langs.push({ lang, rank, points });
+            entry.bestRank = Math.min(entry.bestRank, rank);
+            entry.totalScore += points;
+          }
+        });
+      });
+
+      return Array.from(map.values())
+        .map(entry => {
+          const jaItem = entry.langs.find(l => l.lang === "ja");
+          const zhHantItem = entry.langs.find(l => l.lang === "zh-Hant");
+          const zhHansItem = entry.langs.find(l => l.lang === "zh-Hans");
+
+          const jaRank = jaItem ? jaItem.rank : null;
+          const zhHantRank = zhHantItem ? zhHantItem.rank : null;
+          const zhHansRank = zhHansItem ? zhHansItem.rank : null;
+
+          let finalScore = entry.totalScore;
+          if (jaRank !== null && jaRank <= 3 && zhHantRank === null && zhHansRank === null) {
+            finalScore *= 2;
+          } else if (
+            zhHantRank !== null && zhHantRank <= 3 &&
+            zhHansRank !== null && zhHansRank <= 3 &&
+            jaRank === null
+          ) {
+            finalScore *= 2;
+          }
+
+          return {
+            ...entry,
+            totalScore: finalScore
+          };
+        })
+        .sort((a, b) => {
+          if (Math.abs(b.totalScore - a.totalScore) > 1e-9) {
+            return b.totalScore - a.totalScore;
+          }
+          return a.bestRank - b.bestRank;
+        });
+    }
+
+    function renderAllViews(autoInspectFirst = false) {
+      const merged = buildMergedCandidates();
+      const maxBarScale = Math.max(20, merged.length > 0 ? merged[0].totalScore : 20);
+
+      if (merged.length === 0) {
+        mergedCountBar.classList.add("hidden");
+        mergedGrid.innerHTML = "";
+      } else {
+        mergedCountBar.classList.remove("hidden");
+        mergedGrid.innerHTML = "";
+
+        merged.forEach((item, idx) => {
+          const isTop = idx === 0;
+          const barWidthPct = Math.min(100, Math.max(4, Math.round((item.totalScore / maxBarScale) * 100)));
+          const uni = getUnicodeHex(item.char);
+
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = `group relative flex flex-col items-center justify-between p-2.5 rounded-xl border transition text-center ${
+            isTop
+              ? "bg-red-50/70 border-red-300 hover:bg-red-50 shadow-sm"
+              : "bg-slate-50/70 border-slate-200 hover:bg-white hover:border-slate-300 hover:shadow-sm"
+          }`;
+
+          btn.innerHTML = `
+            <div class="w-full flex items-center justify-between text-[10px] font-mono mb-0.5">
+              <span class="${isTop ? "text-red-600 font-bold" : "text-slate-500 font-semibold"}">#${idx + 1}</span>
+            </div>
+            <div class="text-4xl leading-none py-1.5 text-slate-900 ${currentFontClass}">${item.char}</div>
+            <div class="text-[9px] font-mono text-slate-400 mt-0.5">${uni}</div>
+            <div class="w-full h-1.5 bg-slate-200/80 rounded-full overflow-hidden mt-1.5">
+              <div class="h-full ${isTop ? "bg-red-500" : item.langs.length >= 2 ? "bg-slate-700" : "bg-slate-400"} rounded-full transition-all" style="width: ${barWidthPct}%"></div>
+            </div>
+          `;
+
+          btn.addEventListener("click", () => inspectCandidate(item.char, item.langs, item.totalScore, item.bestRank, true));
+          mergedGrid.appendChild(btn);
+        });
+
+        if (autoInspectFirst) {
+          const top = merged[0];
+          inspectCandidate(top.char, top.langs, top.totalScore, top.bestRank, false);
+        }
+      }
+
+      return merged.length;
+    }
+
+    // Init
+    window.addEventListener("load", resizeCanvas);
+    window.addEventListener("resize", resizeCanvas);
+  </script>
+</body>
+</html>

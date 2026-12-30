@@ -17,11 +17,24 @@
         </div>
     </header>
 
-    <!-- スタートオーバーレイ -->
+    <!-- ロビー（スタートオーバーレイ） -->
     <div id="start-screen" class="overlay">
         <div class="start-card">
             <h2>和同開珎クイズ</h2>
-            <p class="desc">3問の和同開珎が出題されます。<br>下の手書き枠に中央の漢字を書いて、3問すべてクリアせよ！</p>
+            <p class="desc">上下左右の熟語が成立する中央の漢字を手書きして「確定」を押そう！</p>
+
+            <div class="lobby-options">
+                <label class="option-row">
+                    <span>出題数（n問）</span>
+                    <input id="question-count" type="number" min="1" max="6" value="3">
+                </label>
+                <label class="option-row toggle-row">
+                    <span>1問でも正解したらクリア</span>
+                    <input id="any-clear-toggle" type="checkbox">
+                    <span class="toggle-ui"></span>
+                </label>
+            </div>
+
             <p id="loading-status" class="loading-status">熟語データを読み込み中...</p>
             <button id="start-btn" class="primary-btn" disabled>ゲーム開始</button>
         </div>
@@ -30,42 +43,39 @@
     <!-- クリアオーバーレイ -->
     <div id="clear-screen" class="overlay hidden">
         <div class="clear-card">
-            <div class="clear-badge">全問正解！</div>
+            <div class="clear-badge" id="clear-badge">CLEAR!</div>
             <div class="clear-time" id="clear-time">00:00.0</div>
-            <div id="clear-answers" class="clear-answers"></div>
-            <button id="retry-btn" class="primary-btn">もう一度遊ぶ</button>
+            <div id="clear-puzzles" class="clear-puzzles-grid"></div>
+            <button id="retry-btn" class="primary-btn">ロビーへ戻る</button>
         </div>
     </div>
 
     <main class="game-layout">
-        <!-- 上部：和同開珎クイズ3問 -->
+        <!-- 上部：和同開珎クイズn問 -->
         <section id="puzzles-area" class="puzzles-area"></section>
 
         <!-- 下部：手書き入力エリア -->
         <section class="handwriting-area">
-            <div class="hw-container">
+            <div class="top-candidates-bar">
+                <span class="cand-title">候補</span>
+                <div id="candidates" class="candidates-strip"></div>
+                <span id="status-msg" class="status-msg"></span>
+            </div>
+
+            <div class="hw-main">
                 <div class="canvas-wrapper">
-                    <canvas id="hw-canvas" width="280" height="280"></canvas>
+                    <canvas id="hw-canvas" width="420" height="420"></canvas>
                 </div>
-                <div class="hw-side">
-                    <div class="hw-controls">
-                        <button id="undo-btn" class="sub-btn">戻す</button>
-                        <button id="clear-btn" class="sub-btn">クリア</button>
-                    </div>
-                    <div class="candidates-wrap">
-                        <div class="candidates-label">認識候補（上位4つで判定）</div>
-                        <div id="candidates" class="candidates-grid">
-                            <span class="placeholder">ここに候補が出ます</span>
-                        </div>
-                    </div>
+                <div class="hw-actions">
+                    <button id="confirm-btn" class="confirm-btn">確定</button>
+                    <button id="undo-btn" class="sub-btn">戻す</button>
+                    <button id="clear-btn" class="sub-btn">クリア</button>
                 </div>
             </div>
         </section>
     </main>
 
-    <!-- 飛行アニメーション用レイヤー -->
     <div id="fx-layer"></div>
-
     <script src="script.js"></script>
 </body>
 </html>

@@ -1,5 +1,5 @@
 import { db, ref, set, get, onValue, push, remove } from '../../js/firebase-config.js';
-import { onDisconnect } from "https://www.gstatic.com/firebasejs/10.7.0/firebase-database.js';
+import { onDisconnect } from 'https://www.gstatic.com/firebasejs/10.7.0/firebase-database.js';
 import {
     loadSugorokuData, pickQuestion, pickJis1to4Kanji, pickWeighted, randRangeInt,
     buildHintString, recognizeTop4Kanji, toHiragana,

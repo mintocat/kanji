@@ -1,4 +1,5 @@
-import { db, ref, set, get, onValue, push } from '../../js/firebase-config.js';
+import { db, ref, set, get, onValue, push, remove } from '../../js/firebase-config.js';
+import { onDisconnect } from "https://www.gstatic.com/firebasejs/10.7.0/firebase-database.js";
 
 const GAME_NAME = 'wado-kaichin';
 const PLAYER_COLORS = ['#ff6b6b', '#4ecdc4', '#ffe66d', '#a78bfa', '#fb923c', '#34d399', '#f472b6', '#60a5fa'];
@@ -94,9 +95,7 @@ function parseJukugo(csvText) {
 
         const item = { word, first: chars[0], second: chars[1] };
         twoCharJukugo.push(item);
-        if (item.first === item.second) {
-            sameCharJukugo.push(item);
-        }
+        if (item.first === item.second) sameCharJukugo.push(item);
 
         if (!byFirst.has(item.first)) byFirst.set(item.first, []);
         byFirst.get(item.first).push(item);
@@ -140,24 +139,23 @@ function generateOnePuzzle(excludeAnswers, rng) {
                     if (picked.length === 4) break;
                 }
             }
-            if (picked.length < 4) continue;
-
-            const s = shuffleWithRng(picked, rng);
-            return {
-                type: 'doubling',
-                answer: '々',
-                top: s[0].first,
-                left: s[1].first,
-                right: s[2].first,
-                bottom: s[3].first,
-                arrows: { top: '↓', left: '→', right: '←', bottom: '↑' },
-                solvers: [],
-                solvedImg: null
-            };
+            if (picked.length >= 4) {
+                const s = shuffleWithRng(picked, rng);
+                return {
+                    type: 'doubling',
+                    answer: '々',
+                    top: s[0].first,
+                    left: s[1].first,
+                    right: s[2].first,
+                    bottom: s[3].first,
+                    arrows: { top: '↓', left: '→', right: '←', bottom: '↑' },
+                    solvers: [],
+                    solvedImg: null
+                };
+            }
         }
 
         const type = pickPatternType(rng);
-
         let center;
         if (type === 2) center = seed.second;
         else if (type === 3) center = seed.first;
@@ -198,8 +196,7 @@ function generateOnePuzzle(excludeAnswers, rng) {
                 top: pickedEnd[0].first, left: pickedEnd[1].first,
                 right: pickedStart[0].second, bottom: pickedStart[1].second,
                 arrows: { top: '↓', left: '→', right: '→', bottom: '↓' },
-                solvers: [], // { playerId, name, color, img, timeMs }
-                solvedImg: null
+                solvers: [], solvedImg: null
             };
         } else if (type === 2) {
             const others = shuffleWithRng(endsWith.filter(j => j.word !== seed.word && j.first !== seed.first), rng);
@@ -246,8 +243,8 @@ let nClearTarget = 1;
 let singleSolverMode = true;
 let playMode = 'solo'; // 'solo' | 'vs-online' | 'vs-local'
 let localTurn = 1;
-let localRecords = [null, null];
 let currentSeed = null;
+let currentMatchId = null;
 
 let currentRoomId = null;
 let unsubscribeRoom = null;
@@ -272,9 +269,7 @@ function getMyPlayerId() {
 
 function getColorForPlayer(playerId) {
     let hash = 0;
-    for (let i = 0; i < playerId.length; i++) {
-        hash = (hash * 31 + playerId.charCodeAt(i)) >>> 0;
-    }
+    for (let i = 0; i < playerId.length; i++) hash = (hash * 31 + playerId.charCodeAt(i)) >>> 0;
     return PLAYER_COLORS[hash % PLAYER_COLORS.length];
 }
 
@@ -335,7 +330,6 @@ function renderPlayersBar() {
 
 function buildMultiBorderStyle(solvers) {
     if (!solvers || solvers.length === 0) return '';
-    // 内側（1番目）から外側へ多重枠線
     const shadows = solvers.map((s, idx) => `0 0 0 ${(idx + 1) * 3}px ${s.color}`);
     return `box-shadow: ${shadows.join(', ')}; border-color: ${solvers[0].color};`;
 }
@@ -382,28 +376,48 @@ function updateProgress() {
     renderPlayersBar();
 }
 
+// 誤答は最新1件のみ表示
 function addWrongThumbnail(dataUrl, color) {
     const list = document.getElementById('wrong-tray-list');
-    const div = document.createElement('div');
-    div.className = 'wrong-thumb';
-    div.style.setProperty('--p-color', color || '#ff6b6b');
-    div.innerHTML = `<img src="${dataUrl}" alt="誤答">`;
-    list.prepend(div);
-    while (list.children.length > 8) list.lastElementChild.remove();
+    list.innerHTML = `<div class="wrong-thumb" style="--p-color:${color || '#ff6b6b'}"><img src="${dataUrl}" alt="誤答"></div>`;
 }
 
 // =========================================
-// 4. オンライン作成/参加・待機場・同期
+// 4. オンライン作成/参加・退出時ルーム削除
 // =========================================
+async function cleanupAndLeaveRoom() {
+    if (unsubscribeRoom) {
+        unsubscribeRoom();
+        unsubscribeRoom = null;
+    }
+    const roomId = currentRoomId;
+    currentRoomId = null;
+    if (!roomId) return;
+
+    const myId = getMyPlayerId();
+    const myPlayerRef = ref(db, `rooms/${GAME_NAME}/${roomId}/players/${myId}`);
+    try { await onDisconnect(myPlayerRef).cancel(); } catch (_) {}
+    await remove(myPlayerRef);
+
+    const playersSnap = await get(ref(db, `rooms/${GAME_NAME}/${roomId}/players`));
+    if (!playersSnap.exists()) {
+        await remove(ref(db, `rooms/${GAME_NAME}/${roomId}`));
+    }
+}
+
 async function createOrJoinRoom() {
     const codeInput = document.getElementById('room-code');
     const roomId = (codeInput.value.trim() || Math.random().toString(36).slice(2, 8)).toUpperCase();
     codeInput.value = roomId;
 
+    playMode = 'vs-online';
+    document.getElementById('mode-badge').textContent = 'VS ONLINE';
+
     const myId = getMyPlayerId();
     const myName = (document.getElementById('player-name').value || 'プレイヤー').trim();
     const myColor = getColorForPlayer(myId);
 
+    const roomRef = ref(db, `rooms/${GAME_NAME}/${roomId}`);
     const stateRef = ref(db, `rooms/${GAME_NAME}/${roomId}/state`);
     const snap = await get(stateRef);
 
@@ -413,10 +427,12 @@ async function createOrJoinRoom() {
         const target = Math.max(1, parseInt(document.getElementById('n-clear-target').value, 10) || 1);
         const single = document.getElementById('single-solver-toggle').checked;
         const seed = Math.floor(Math.random() * 1e9);
+        const matchId = 'm_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
 
         await set(stateRef, {
             status: 'waiting',
             hostId: myId,
+            matchId,
             seed,
             count,
             nClearEnabled: nClear,
@@ -429,7 +445,8 @@ async function createOrJoinRoom() {
         document.getElementById('room-status').textContent = `部屋「${roomId}」に参加しました`;
     }
 
-    await set(ref(db, `rooms/${GAME_NAME}/${roomId}/players/${myId}`), {
+    const myPlayerRef = ref(db, `rooms/${GAME_NAME}/${roomId}/players/${myId}`);
+    await set(myPlayerRef, {
         name: myName,
         color: myColor,
         solvedCount: 0,
@@ -438,6 +455,12 @@ async function createOrJoinRoom() {
         timeMs: 0,
         joinedAt: Date.now()
     });
+
+    // 切断時に自分を削除し、誰もいなくなったら部屋を削除
+    try {
+        await onDisconnect(myPlayerRef).remove();
+        await onDisconnect(roomRef).remove(); // ※クライアント側判定と併用
+    } catch (_) {}
 
     currentRoomId = roomId;
     subscribeOnlineRoom(roomId);
@@ -457,7 +480,12 @@ function subscribeOnlineRoom(roomId) {
         roomState = val.state || {};
         playersMap = val.players || {};
 
-        // 待機場プレイヤー表示
+        // 誰もいなくなったらルームを削除
+        if (Object.keys(playersMap).length === 0) {
+            await remove(ref(db, `rooms/${GAME_NAME}/${roomId}`));
+            return;
+        }
+
         const waitList = document.getElementById('waiting-players');
         waitList.innerHTML = Object.entries(playersMap).map(([pid, p]) => {
             const hostTag = pid === roomState.hostId ? ' [HOST]' : '';
@@ -472,19 +500,27 @@ function subscribeOnlineRoom(roomId) {
 
         renderPlayersBar();
 
-        // 開始同期
-        if (roomState.status === 'playing' && puzzles.length === 0) {
+        // 新しいmatchIdが来たらゲーム開始/再戦
+        if (roomState.status === 'playing' && roomState.matchId && roomState.matchId !== currentMatchId) {
+            currentMatchId = roomState.matchId;
             questionCount = Math.max(1, roomState.count || 3);
             currentSeed = roomState.seed;
             nClearEnabled = !!roomState.nClearEnabled;
             nClearTarget = roomState.nClearTarget || 1;
             singleSolverMode = roomState.singleSolverMode !== false;
 
+            seenSolveEventIds.clear();
+            seenWrongEventIds.clear();
+            document.getElementById('wrong-tray-list').innerHTML = '';
+
             puzzles = generatePuzzlesByCount(questionCount, currentSeed);
             renderPuzzles();
             clearCanvas();
+            isBusy = false;
             isGameEnded = false;
+
             document.getElementById('waiting-screen').classList.add('hidden');
+            document.getElementById('clear-screen').classList.add('hidden');
             document.getElementById('giveup-btn').classList.remove('hidden');
             startTimer();
         }
@@ -492,6 +528,7 @@ function subscribeOnlineRoom(roomId) {
         // 正解イベントの全員演出同期
         if (val.events?.solves) {
             for (const [evId, ev] of Object.entries(val.events.solves)) {
+                if (ev.matchId && ev.matchId !== currentMatchId) continue;
                 if (seenSolveEventIds.has(evId)) continue;
                 seenSolveEventIds.add(evId);
                 if (!puzzles[ev.puzzleIdx]) continue;
@@ -512,16 +549,19 @@ function subscribeOnlineRoom(roomId) {
             }
         }
 
-        // 誤答イベント同期
+        // 誤答イベント同期（最新1件表示）
         if (val.events?.wrongs) {
-            for (const [evId, ev] of Object.entries(val.events.wrongs)) {
+            const entries = Object.entries(val.events.wrongs)
+                .filter(([, ev]) => !ev.matchId || ev.matchId === currentMatchId)
+                .sort((a, b) => (a[1].at || 0) - (b[1].at || 0));
+            for (const [evId, ev] of entries) {
                 if (seenWrongEventIds.has(evId)) continue;
                 seenWrongEventIds.add(evId);
                 addWrongThumbnail(ev.img, ev.color);
             }
         }
 
-        // 終了同期（誰かクリア or ギブアップ）
+        // 終了同期
         if (roomState.status === 'finished' && !isGameEnded) {
             finishGame(roomState.winnerId || null, roomState.reason || 'clear');
         }
@@ -542,22 +582,24 @@ function generatePuzzlesByCount(n, seed) {
 }
 
 function startSoloOrLocalGame() {
+    playMode = document.getElementById('play-mode').value;
+    if (playMode === 'vs-online') {
+        createOrJoinRoom();
+        return;
+    }
+
     questionCount = Math.max(1, parseInt(document.getElementById('question-count').value, 10) || 1);
     nClearEnabled = document.getElementById('n-clear-toggle').checked;
     nClearTarget = Math.max(1, parseInt(document.getElementById('n-clear-target').value, 10) || 1);
     singleSolverMode = document.getElementById('single-solver-toggle').checked;
-    playMode = document.getElementById('play-mode').value;
 
     document.getElementById('mode-badge').textContent = playMode === 'solo' ? 'SOLO' : 'VS 2P';
     document.getElementById('wrong-tray-list').innerHTML = '';
-    seenSolveEventIds.clear();
-    seenWrongEventIds.clear();
 
     ensureAudio();
     playStartSound();
 
     localTurn = 1;
-    localRecords = [null, null];
     currentSeed = Math.floor(Math.random() * 1e9);
     puzzles = generatePuzzlesByCount(questionCount, currentSeed);
     renderPuzzles();
@@ -575,20 +617,34 @@ async function hostStartOnlineGame() {
     if (!currentRoomId) return;
     ensureAudio();
     playStartSound();
+
     const count = Math.max(1, parseInt(document.getElementById('question-count').value, 10) || 3);
     const nClear = document.getElementById('n-clear-toggle').checked;
     const target = Math.max(1, parseInt(document.getElementById('n-clear-target').value, 10) || 1);
     const single = document.getElementById('single-solver-toggle').checked;
     const seed = Math.floor(Math.random() * 1e9);
+    const matchId = 'm_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+
+    // 過去イベントとプレイヤー成績をリセット
+    await remove(ref(db, `rooms/${GAME_NAME}/${currentRoomId}/events`));
+    for (const pid of Object.keys(playersMap)) {
+        await set(ref(db, `rooms/${GAME_NAME}/${currentRoomId}/players/${pid}/solvedCount`), 0);
+        await set(ref(db, `rooms/${GAME_NAME}/${currentRoomId}/players/${pid}/finished`), false);
+        await set(ref(db, `rooms/${GAME_NAME}/${currentRoomId}/players/${pid}/gaveUp`), false);
+        await set(ref(db, `rooms/${GAME_NAME}/${currentRoomId}/players/${pid}/timeMs`), 0);
+    }
 
     await set(ref(db, `rooms/${GAME_NAME}/${currentRoomId}/state`), {
         ...roomState,
         status: 'playing',
+        matchId,
         seed,
         count,
         nClearEnabled: nClear,
         nClearTarget: target,
         singleSolverMode: single,
+        winnerId: null,
+        reason: null,
         startedAt: Date.now()
     });
 }
@@ -611,7 +667,6 @@ async function finishGame(winnerId = null, reason = 'clear') {
             const wName = playersMap[winnerId]?.name || '誰か';
             banner.textContent = winnerId === myId ? 'あなたの勝利！' : `${wName} の勝利！`;
         } else {
-            // 正解数が多い人の勝ち
             const ranked = Object.entries(playersMap)
                 .map(([pid, p]) => ({ pid, name: p.name || pid, count: p.solvedCount || 0, timeMs: p.timeMs || Infinity }))
                 .sort((a, b) => (b.count - a.count) || (a.timeMs - b.timeMs));
@@ -624,9 +679,8 @@ async function finishGame(winnerId = null, reason = 'clear') {
         const c1 = puzzles.filter(p => p.solvers.some(s => s.playerId === 'P1')).length;
         const c2 = puzzles.filter(p => p.solvers.some(s => s.playerId === 'P2')).length;
         banner.classList.remove('hidden');
-        if (reason === 'giveup') {
-            banner.textContent = `P${localTurn} がギブアップ（P${localTurn === 1 ? 2 : 1} の勝利）`;
-        } else if (c1 > c2) banner.textContent = `P1 の勝利！（${c1}問 vs ${c2}問）`;
+        if (reason === 'giveup') banner.textContent = `P${localTurn} がギブアップ（P${localTurn === 1 ? 2 : 1} の勝利）`;
+        else if (c1 > c2) banner.textContent = `P1 の勝利！（${c1}問 vs ${c2}問）`;
         else if (c2 > c1) banner.textContent = `P2 の勝利！（${c2}問 vs ${c1}問）`;
         else banner.textContent = `引き分け！（${c1}問 vs ${c2}問）`;
     } else if (reason === 'giveup') {
@@ -637,7 +691,6 @@ async function finishGame(winnerId = null, reason = 'clear') {
     document.getElementById('clear-badge').textContent = reason === 'giveup' ? 'DEFEAT' : 'CLEAR!';
     document.getElementById('clear-time').textContent = formatTime(elapsed);
 
-    // 出題された全問題に答えを当てはめて表示
     const grid = document.getElementById('clear-puzzles');
     grid.innerHTML = puzzles.map((p) => {
         const center = p.solvedImg
@@ -665,6 +718,21 @@ async function handleGiveUp() {
         });
     } else {
         finishGame(null, 'giveup');
+    }
+}
+
+async function handleRematch() {
+    if (playMode === 'vs-online' && currentRoomId) {
+        const myId = getMyPlayerId();
+        if (roomState?.hostId !== myId) {
+            alert('再戦の開始はホストが行います。待機場に戻ります。');
+            document.getElementById('clear-screen').classList.add('hidden');
+            document.getElementById('waiting-screen').classList.remove('hidden');
+            return;
+        }
+        await hostStartOnlineGame();
+    } else {
+        startSoloOrLocalGame();
     }
 }
 
@@ -897,6 +965,7 @@ async function confirmHandwriting() {
             const evRef = push(ref(db, `rooms/${GAME_NAME}/${currentRoomId}/events/solves`));
             seenSolveEventIds.add(evRef.key);
             await set(evRef, {
+                matchId: currentMatchId,
                 puzzleIdx: hitIdx,
                 playerId: actorId,
                 name: actorName,
@@ -919,6 +988,7 @@ async function confirmHandwriting() {
 
         if (reachedTarget || (playMode !== 'solo' && singleSolverMode && allSolved)) {
             if (playMode === 'vs-online' && currentRoomId) {
+                await set(ref(db, `rooms/${GAME_NAME}/${currentRoomId}/players/${actorId}/finished`), true);
                 await set(ref(db, `rooms/${GAME_NAME}/${currentRoomId}/state`), {
                     ...roomState,
                     status: 'finished',
@@ -946,7 +1016,7 @@ async function confirmHandwriting() {
         if (playMode === 'vs-online' && currentRoomId) {
             const evRef = push(ref(db, `rooms/${GAME_NAME}/${currentRoomId}/events/wrongs`));
             seenWrongEventIds.add(evRef.key);
-            await set(evRef, { playerId: actorId, color: actorColor, img: dataUrl, at: Date.now() });
+            await set(evRef, { matchId: currentMatchId, playerId: actorId, color: actorColor, img: dataUrl, at: Date.now() });
         }
     }
 
@@ -959,6 +1029,7 @@ async function confirmHandwriting() {
 // =========================================
 document.getElementById('play-mode').addEventListener('change', (e) => {
     const isOnline = e.target.value === 'vs-online';
+    playMode = e.target.value;
     document.getElementById('online-room-box').classList.toggle('hidden', !isOnline);
     document.getElementById('start-btn').classList.toggle('hidden', isOnline);
     renderPlayersBar();
@@ -970,10 +1041,10 @@ document.getElementById('n-clear-toggle').addEventListener('change', (e) => {
 
 document.getElementById('create-room-btn').addEventListener('click', createOrJoinRoom);
 document.getElementById('host-start-btn').addEventListener('click', hostStartOnlineGame);
-document.getElementById('leave-room-btn').addEventListener('click', () => {
-    if (unsubscribeRoom) unsubscribeRoom();
-    currentRoomId = null;
+document.getElementById('leave-room-btn').addEventListener('click', async () => {
+    await cleanupAndLeaveRoom();
     puzzles = [];
+    currentMatchId = null;
     document.getElementById('waiting-screen').classList.add('hidden');
     document.getElementById('start-screen').classList.remove('hidden');
 });
@@ -981,8 +1052,11 @@ document.getElementById('leave-room-btn').addEventListener('click', () => {
 document.getElementById('start-btn').addEventListener('click', startSoloOrLocalGame);
 document.getElementById('giveup-btn').addEventListener('click', handleGiveUp);
 document.getElementById('confirm-btn').addEventListener('click', confirmHandwriting);
-document.getElementById('retry-btn').addEventListener('click', () => {
+document.getElementById('rematch-btn').addEventListener('click', handleRematch);
+document.getElementById('retry-btn').addEventListener('click', async () => {
+    if (playMode === 'vs-online') await cleanupAndLeaveRoom();
     puzzles = [];
+    currentMatchId = null;
     isGameEnded = false;
     document.getElementById('clear-screen').classList.add('hidden');
     document.getElementById('start-screen').classList.remove('hidden');
@@ -996,6 +1070,13 @@ document.getElementById('undo-btn').addEventListener('click', () => {
 document.getElementById('mute-btn').addEventListener('click', (e) => {
     isMuted = !isMuted;
     e.currentTarget.textContent = isMuted ? '🔇' : '🔊';
+});
+
+window.addEventListener('beforeunload', () => {
+    if (playMode === 'vs-online' && currentRoomId) {
+        const myId = getMyPlayerId();
+        remove(ref(db, `rooms/${GAME_NAME}/${currentRoomId}/players/${myId}`));
+    }
 });
 
 document.getElementById('n-clear-target-row').classList.add('hidden');

@@ -1,24 +1,4 @@
-// =========================================
-// 0. Firebase 設定（自分のプロジェクト値に置換）
-// =========================================
-const FIREBASE_CONFIG = {
-    apiKey: 'YOUR_API_KEY',
-    authDomain: 'YOUR_PROJECT.firebaseapp.com',
-    databaseURL: 'https://YOUR_PROJECT-default-rtdb.firebaseio.com',
-    projectId: 'YOUR_PROJECT',
-    storageBucket: 'YOUR_PROJECT.appspot.com',
-    messagingSenderId: 'YOUR_SENDER_ID',
-    appId: 'YOUR_APP_ID'
-};
-
-let db = null;
-function initFirebaseIfConfigured() {
-    if (db) return true;
-    if (!window.firebase || FIREBASE_CONFIG.apiKey.startsWith('YOUR_')) return false;
-    if (!firebase.apps.length) firebase.initializeApp(FIREBASE_CONFIG);
-    db = firebase.database();
-    return true;
-}
+import { db, ref, set, get, onValue } from '../../js/firebase-config.js';
 
 // =========================================
 // 1. 爽快感重視のWeb Audio API SE
@@ -218,23 +198,41 @@ function generateOnePuzzle(excludeAnswers, rng) {
 }
 
 // =========================================
-// 3. ゲーム状態・対戦同期・クリア画面
+// 3. ゲーム状態・Firebase同期・クリア画面
 // =========================================
+const GAME_NAME = 'wado-kaichin';
+
 let puzzles = [];
 let questionCount = 3;
 let anyClearMode = false;
 let playMode = 'solo'; // 'solo' | 'vs-online' | 'vs-local'
-let localTurn = 1; // 1 or 2
-let localRecords = [null, null]; // { timeMs, solvedCount }
+let localTurn = 1;
+let localRecords = [null, null];
 let currentSeed = null;
 
-let playerId = 'p_' + Math.random().toString(36).slice(2, 9);
-let roomRef = null;
+let currentRoomId = null;
+let unsubscribeRoom = null;
 let opponentState = null;
 
 let timerStart = 0;
 let timerId = null;
 let isBusy = false;
+
+function getMyPlayerId() {
+    let id = sessionStorage.getItem('myPlayerId');
+    if (!id) {
+        id = Math.random().toString(36).substring(7);
+        sessionStorage.setItem('myPlayerId', id);
+    }
+    return id;
+}
+
+function getRoomIdFromQueryOrInput() {
+    const params = new URLSearchParams(location.search);
+    const qRoom = params.get('room');
+    if (qRoom) return qRoom.trim();
+    return document.getElementById('room-code').value.trim();
+}
 
 function formatTime(ms) {
     const totalSec = ms / 1000;
@@ -282,7 +280,7 @@ function renderPuzzles() {
         card.id = `puzzle-card-${idx}`;
         const center = p.solvedImg ? `<img src="${p.solvedImg}" alt="${p.answer}">` : '';
         card.innerHTML = buildGridHTML(p, center).replace(
-            `class="center-cell"`,
+            'class="center-cell"',
             `class="center-cell" id="center-cell-${idx}"`
         );
         area.appendChild(card);
@@ -307,21 +305,34 @@ function updateProgress() {
     }
 }
 
-function subscribeOnlineRoom(code) {
-    if (!initFirebaseIfConfigured()) return;
-    if (roomRef) roomRef.off();
-    roomRef = db.ref(`wado_rooms/${code}`);
+function subscribeOnlineRoom(roomId) {
+    currentRoomId = roomId;
+    if (unsubscribeRoom) {
+        unsubscribeRoom();
+        unsubscribeRoom = null;
+    }
 
-    roomRef.on('value', (snap) => {
+    const roomRef = ref(db, `rooms/${GAME_NAME}/${roomId}`);
+    const myId = getMyPlayerId();
+
+    unsubscribeRoom = onValue(roomRef, (snap) => {
         const val = snap.val();
-        if (!val || !val.players) return;
-        const entries = Object.entries(val.players);
-        const opp = entries.find(([id]) => id !== playerId);
-        if (opp) {
-            opponentState = opp[1];
+        if (!val) return;
+
+        if (val.config?.seed) currentSeed = val.config.seed;
+        if (val.config?.count) {
+            questionCount = val.config.count;
+            document.getElementById('question-count').value = questionCount;
+        }
+
+        const players = val.players || {};
+        const oppEntry = Object.entries(players).find(([id]) => id !== myId);
+        if (oppEntry) {
+            opponentState = oppEntry[1];
+            const total = val.config?.count || questionCount;
             const timeText = opponentState.finished ? formatTime(opponentState.timeMs) : '挑戦中...';
             document.getElementById('vs-opponent').innerHTML =
-                `<span class="vs-name">${opponentState.name || '相手'}</span><span class="vs-stat">${opponentState.solvedCount}/${val.count || questionCount}問 (${timeText})</span>`;
+                `<span class="vs-name">${opponentState.name || '相手'}</span><span class="vs-stat">${opponentState.solvedCount}/${total}問 (${timeText})</span>`;
         } else {
             document.getElementById('vs-opponent').innerHTML =
                 `<span class="vs-name">相手</span><span class="vs-stat">入室待ち...</span>`;
@@ -329,10 +340,11 @@ function subscribeOnlineRoom(code) {
     });
 }
 
-function syncOnlineProgress(solvedCount, finished, timeMs) {
-    if (playMode !== 'vs-online' || !roomRef) return;
+async function syncOnlineProgress(solvedCount, finished, timeMs) {
+    if (playMode !== 'vs-online' || !currentRoomId) return;
+    const myId = getMyPlayerId();
     const name = (document.getElementById('player-name').value || 'プレイヤー').trim();
-    roomRef.child(`players/${playerId}`).set({
+    await set(ref(db, `rooms/${GAME_NAME}/${currentRoomId}/players/${myId}`), {
         name,
         solvedCount,
         finished,
@@ -356,7 +368,6 @@ function generatePuzzlesByCount(n, seed) {
 
 async function startGame() {
     const countInput = document.getElementById('question-count');
-    // 上限なし（1以上の整数）
     questionCount = Math.max(1, parseInt(countInput.value, 10) || 1);
     countInput.value = questionCount;
     anyClearMode = document.getElementById('any-clear-toggle').checked;
@@ -369,31 +380,41 @@ async function startGame() {
     playStartSound();
 
     if (playMode === 'vs-online') {
-        const code = document.getElementById('room-code').value.trim().toUpperCase();
-        if (!code) {
-            alert('部屋コードを入力してください');
+        const roomId = getRoomIdFromQueryOrInput();
+        if (!roomId) {
+            alert('合言葉（部屋コード）を入力してください');
             return;
         }
-        if (!initFirebaseIfConfigured()) {
-            alert('FIREBASE_CONFIG を設定してください');
-            return;
+        document.getElementById('room-code').value = roomId;
+
+        const stateRef = ref(db, `rooms/${GAME_NAME}/${roomId}/state`);
+        const configRef = ref(db, `rooms/${GAME_NAME}/${roomId}/config`);
+        const myId = getMyPlayerId();
+
+        const [stateSnap, configSnap] = await Promise.all([get(stateRef), get(configRef)]);
+        if (!stateSnap.exists()) {
+            await set(stateRef, {
+                status: 'playing',
+                hostId: myId,
+                createdAt: Date.now()
+            });
         }
-        subscribeOnlineRoom(code);
-        const snap = await roomRef.get();
-        const roomData = snap.val();
-        if (roomData && roomData.seed) {
-            currentSeed = roomData.seed;
-            questionCount = roomData.count || questionCount;
+
+        if (configSnap.exists() && configSnap.val()?.seed) {
+            currentSeed = configSnap.val().seed;
+            questionCount = configSnap.val().count || questionCount;
         } else {
             currentSeed = Math.floor(Math.random() * 1e9);
-            await roomRef.set({
+            await set(configRef, {
                 seed: currentSeed,
                 count: questionCount,
                 createdAt: Date.now()
             });
         }
+
+        subscribeOnlineRoom(roomId);
         document.getElementById('vs-bar').classList.remove('hidden');
-        syncOnlineProgress(0, false, 0);
+        await syncOnlineProgress(0, false, 0);
     } else if (playMode === 'vs-local') {
         localTurn = 1;
         localRecords = [null, null];
@@ -424,7 +445,6 @@ function showClearScreen(elapsedMs) {
         localRecords[localTurn - 1] = { timeMs: elapsedMs, solvedCount };
 
         if (localTurn === 1) {
-            // P2の番へ
             alert(`P1 終了！タイム: ${formatTime(elapsedMs)}。次は P2 の番です。`);
             localTurn = 2;
             puzzles = generatePuzzlesByCount(questionCount, currentSeed);
@@ -488,7 +508,6 @@ function spawnParticles(cx, cy) {
 
 function animateHandwritingToCell(puzzleIdx, dataUrl) {
     return new Promise((resolve) => {
-        const canvas = document.getElementById('hw-canvas');
         const targetCell = document.getElementById(`center-cell-${puzzleIdx}`);
         const card = document.getElementById(`puzzle-card-${puzzleIdx}`);
         if (!targetCell || !card) return resolve();
@@ -684,7 +703,7 @@ async function confirmHandwriting() {
         if (isCleared) {
             const elapsed = stopTimer();
             const solvedCount = puzzles.filter(p => p.solved).length;
-            syncOnlineProgress(solvedCount, true, elapsed);
+            await syncOnlineProgress(solvedCount, true, elapsed);
             playAllClearSound();
             await new Promise(r => setTimeout(r, 320));
             showClearScreen(elapsed);
@@ -702,7 +721,9 @@ async function confirmHandwriting() {
     isBusy = false;
 }
 
-// ロビーUI制御
+// =========================================
+// 6. ロビーUI・初期反映
+// =========================================
 document.getElementById('play-mode').addEventListener('change', (e) => {
     const box = document.getElementById('online-room-box');
     box.classList.toggle('hidden', e.target.value !== 'vs-online');
@@ -710,17 +731,26 @@ document.getElementById('play-mode').addEventListener('change', (e) => {
 
 document.getElementById('create-room-btn').addEventListener('click', async () => {
     const input = document.getElementById('room-code');
-    const code = (input.value.trim().toUpperCase() || Math.random().toString(36).slice(2, 8).toUpperCase());
-    input.value = code;
-    if (!initFirebaseIfConfigured()) {
-        document.getElementById('room-status').textContent = 'FIREBASE_CONFIG 未設定（ローカル動作不可）';
-        return;
-    }
+    const roomId = input.value.trim() || Math.random().toString(36).slice(2, 8);
+    input.value = roomId;
+
+    const myId = getMyPlayerId();
     const n = Math.max(1, parseInt(document.getElementById('question-count').value, 10) || 3);
     const seed = Math.floor(Math.random() * 1e9);
-    await db.ref(`wado_rooms/${code}`).set({ seed, count: n, createdAt: Date.now() });
-    subscribeOnlineRoom(code);
-    document.getElementById('room-status').textContent = `部屋「${code}」を作成しました（${n}問）`;
+
+    await set(ref(db, `rooms/${GAME_NAME}/${roomId}/state`), {
+        status: 'waiting',
+        hostId: myId,
+        createdAt: Date.now()
+    });
+    await set(ref(db, `rooms/${GAME_NAME}/${roomId}/config`), {
+        seed,
+        count: n,
+        createdAt: Date.now()
+    });
+
+    subscribeOnlineRoom(roomId);
+    document.getElementById('room-status').textContent = `部屋「${roomId}」を作成しました（${n}問）`;
 });
 
 document.getElementById('confirm-btn').addEventListener('click', confirmHandwriting);
@@ -742,3 +772,12 @@ document.getElementById('mute-btn').addEventListener('click', (e) => {
 
 setupCanvas();
 loadJukugoCSV();
+
+const initialRoom = new URLSearchParams(location.search).get('room');
+if (initialRoom) {
+    playMode = 'vs-online';
+    document.getElementById('play-mode').value = 'vs-online';
+    document.getElementById('online-room-box').classList.remove('hidden');
+    document.getElementById('room-code').value = initialRoom;
+    subscribeOnlineRoom(initialRoom);
+}

@@ -40,6 +40,19 @@ export const HAPPENING_BAD_EFFECTS = [
     { id: 'self_start', label: '自分がスタートマスに戻る', weight: 1 }
 ];
 
+export function normalizeJisLabel(raw, fallback = '外') {
+    const s = String(raw ?? '').trim();
+    if (!s || s === 'undefined' || s === 'null') return fallback;
+    if (s.includes('4')) return '4';
+    if (s.includes('3')) return '3';
+    if (s.includes('2')) return '2';
+    if (s.includes('1')) return '1';
+    if (s.includes('外')) return '外';
+    if (s.includes('表外')) return '表外';
+    if (s.includes('特殊')) return '特殊';
+    return s;
+}
+
 export function toHiragana(str) {
     return (str || '')
         .trim()
@@ -64,7 +77,7 @@ export async function loadSugorokuData() {
     const kanjiMap = new Map();
     const jukugoList = [];
 
-    const loadKanjiCsv = async (path, fallbackJis = '') => {
+    const loadKanjiCsv = async (path, fallbackJis = '外') => {
         const res = await fetch(path);
         if (!res.ok) return;
         const lines = (await res.text()).replace(/\r/g, '').split('\n');
@@ -80,8 +93,7 @@ export async function loadSugorokuData() {
                 .filter(s => s && !s.includes('(') && !s.includes('（'))
                 .map(toHiragana);
             const radical = (cols[6] || '').replace(/^"|"$/g, '').trim();
-            const jisRaw = (cols[10] || '').replace(/^"|"$/g, '').trim();
-            const jis = jisRaw || fallbackJis || '外';
+            const jis = normalizeJisLabel(cols[10], fallbackJis);
             const meaning = (cols[12] || '').replace(/^"|"$/g, '').trim();
             kanjiMap.set(kanji, { kanji, on: onRaw, kun: kunRaw, kunNoOkuri, radical, jis, meaning });
         }
@@ -108,7 +120,7 @@ export async function loadSugorokuData() {
             else {
                 let maxOrder = 1;
                 for (const ch of Array.from(word)) {
-                    const j = kanjiMap.get(ch)?.jis || '外';
+                    const j = normalizeJisLabel(kanjiMap.get(ch)?.jis, '外');
                     const order = j === '外' ? 99 : Number(j) || 1;
                     if (order > maxOrder) { maxOrder = order; jisLabel = j; }
                 }
@@ -126,10 +138,11 @@ export function pickQuestion(theme, data, usedPrompts = new Set()) {
         const pool = data.jukugoList.filter(j => !usedPrompts.has(j.word));
         const src = pool.length ? pool : data.jukugoList;
         const item = src[Math.floor(Math.random() * src.length)];
+        const jisLabel = normalizeJisLabel(item.jisLabel, '1');
         return {
-            prompt: item.word, answers: item.readings, jisLabel: item.jisLabel,
+            prompt: item.word, answers: item.readings, jisLabel,
             on: '', kun: item.readings.join('、'), meaning: item.meaning,
-            coinReward: item.jisLabel === '外' ? 3 : item.jisLabel === '4' ? 2 : item.jisLabel === '3' ? 1 : 0,
+            coinReward: jisLabel === '外' ? 3 : jisLabel === '4' ? 2 : jisLabel === '3' ? 1 : 0,
             isHandwriting: false
         };
     }
@@ -143,10 +156,11 @@ export function pickQuestion(theme, data, usedPrompts = new Set()) {
     );
     const src = pool.length ? pool : fallback;
     const pick = src[Math.floor(Math.random() * src.length)];
+    const jisLabel = normalizeJisLabel(pick.jis, '外');
     return {
-        prompt: pick.kanji, answers: pick.kunNoOkuri, jisLabel: pick.jis,
+        prompt: pick.kanji, answers: pick.kunNoOkuri, jisLabel,
         on: pick.on, kun: pick.kun, meaning: pick.meaning,
-        coinReward: pick.jis === '外' ? 3 : pick.jis === '4' ? 2 : pick.jis === '3' ? 1 : 0,
+        coinReward: jisLabel === '外' ? 3 : jisLabel === '4' ? 2 : jisLabel === '3' ? 1 : 0,
         isHandwriting: theme.startsWith('hw-')
     };
 }
@@ -165,7 +179,7 @@ export function randRangeInt(min, max) {
 export function buildHappeningChoices(data) {
     return [1, 2, 3, 4].map((lvl) => {
         const pool = Array.from(data.kanjiMap.values()).filter(
-            k => String(k.jis) === String(lvl) && k.kunNoOkuri.length > 0
+            k => normalizeJisLabel(k.jis, '') === String(lvl) && k.kunNoOkuri.length > 0
         );
         const pick = pool[Math.floor(Math.random() * pool.length)] || {
             kanji: '魚', kunNoOkuri: ['うお'], jis: lvl, on: '', kun: '', meaning: ''

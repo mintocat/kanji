@@ -1,4 +1,4 @@
-import { db, ref, set, get, onValue, push, remove } from '../../js/firebase-config.js';
+import { db, ref, set, get, onValue, push } from '../../js/firebase-config.js';
 import { onDisconnect } from "https://www.gstatic.com/firebasejs/10.7.0/firebase-database.js";
 
 const GAME_NAME = 'wado-kaichin';

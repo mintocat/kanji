@@ -61,6 +61,7 @@ function mulberry32(seed) {
 }
 
 let twoCharJukugo = [];
+let sameCharJukugo = [];
 let byFirst = new Map();
 let bySecond = new Map();
 
@@ -93,6 +94,9 @@ function parseJukugo(csvText) {
 
         const item = { word, first: chars[0], second: chars[1] };
         twoCharJukugo.push(item);
+        if (item.first === item.second) {
+            sameCharJukugo.push(item);
+        }
 
         if (!byFirst.has(item.first)) byFirst.set(item.first, []);
         byFirst.get(item.first).push(item);
@@ -120,8 +124,39 @@ function pickPatternType(rng) {
 
 function generateOnePuzzle(excludeAnswers, rng) {
     for (let attempt = 0; attempt < 5000; attempt++) {
-        const type = pickPatternType(rng);
         const seed = twoCharJukugo[Math.floor(rng() * twoCharJukugo.length)];
+
+        if (seed.first === seed.second && !excludeAnswers.has('々') && sameCharJukugo.length >= 4) {
+            const pool = shuffleWithRng(
+                sameCharJukugo.filter(j => j.word !== seed.word && j.first !== seed.first),
+                rng
+            );
+            const picked = [seed];
+            const usedChars = new Set([seed.first]);
+            for (const item of pool) {
+                if (!usedChars.has(item.first)) {
+                    picked.push(item);
+                    usedChars.add(item.first);
+                    if (picked.length === 4) break;
+                }
+            }
+            if (picked.length < 4) continue;
+
+            const s = shuffleWithRng(picked, rng);
+            return {
+                type: 'doubling',
+                answer: '々',
+                top: s[0].first,
+                left: s[1].first,
+                right: s[2].first,
+                bottom: s[3].first,
+                arrows: { top: '↓', left: '→', right: '←', bottom: '↑' },
+                solvers: [],
+                solvedImg: null
+            };
+        }
+
+        const type = pickPatternType(rng);
 
         let center;
         if (type === 2) center = seed.second;

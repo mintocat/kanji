@@ -45,17 +45,33 @@
                         <option value="tree">木偏の漢字</option>
                         <option value="insect">虫偏の漢字</option>
                         <option value="beast">獣偏の漢字（犭・豸）</option>
+                        <option value="rain">雨冠の漢字</option>
+                        <option value="gate">門構えの漢字</option>
                         <option value="jukugo">熟語</option>
                         <option value="hw-fish">手書き：魚偏</option>
                         <option value="hw-bird">手書き：鳥偏</option>
                         <option value="hw-tree">手書き：木偏</option>
                         <option value="hw-insect">手書き：虫偏</option>
                         <option value="hw-beast">手書き：獣偏</option>
+                        <option value="hw-rain">手書き：雨冠</option>
+                        <option value="hw-gate">手書き：門構え</option>
                     </select>
                 </label>
                 <label class="row">
                     <span>マス数（初期30）</span>
                     <input id="board-size" type="number" min="5" max="120" value="30">
+                </label>
+                <label class="row">
+                    <span>ピッタリゴール</span>
+                    <input id="exact-goal-toggle" type="checkbox" checked>
+                </label>
+                <label class="row">
+                    <span>3ミスでヒント開示</span>
+                    <input id="hint-toggle" type="checkbox" checked>
+                </label>
+                <label class="row">
+                    <span>ハプニングマス比率（%）</span>
+                    <input id="happening-rate" type="number" min="0" max="80" value="20">
                 </label>
             </div>
             <p id="load-status" class="status">CSVデータ読み込み中...</p>
@@ -81,6 +97,7 @@
         <div class="lobby-card">
             <h2 id="result-title">結果</h2>
             <p id="result-detail" class="status"></p>
+            <div id="result-history" class="history-list hidden"></div>
             <div class="btn-row">
                 <button id="rematch-btn" class="primary-btn" type="button">もう一度</button>
                 <button id="lobby-btn" class="sub-btn" type="button">ロビーへ戻る</button>
@@ -92,7 +109,7 @@
         <!-- 双六盤面 -->
         <section id="board" class="board-grid"></section>
 
-        <!-- 下部コントロール：3Dサイコロ・解答・コイン・誤答 -->
+        <!-- 下部コントロール：3Dサイコロ・解答・カード・手書き -->
         <section class="control-panel">
             <div class="dice-box">
                 <div class="scene">
@@ -110,12 +127,14 @@
 
             <div class="answer-box">
                 <div id="prompt-box" class="prompt-box">マスの到着を待っています</div>
+                <div id="hint-box" class="hint-box"></div>
                 <div class="answer-row">
                     <input id="answer-input" type="text" placeholder="読みを入力（ひらがな/カタカナ）" disabled>
                     <button id="submit-ans-btn" class="ok-btn" type="button" disabled>解答</button>
                     <button id="swap-btn" class="coin-btn" type="button" disabled>コイン入替 (1枚)</button>
+                    <button id="hint-card-btn" class="sub-btn" type="button" disabled>一文字カード</button>
+                    <button id="swap-card-btn" class="sub-btn" type="button" disabled>入替カード</button>
                 </div>
-                <div id="feed-log" class="feed-log"></div>
             </div>
 
             <div class="hw-box">
@@ -127,6 +146,16 @@
             </div>
         </section>
     </main>
+
+    <div id="center-announce" class="center-announce hidden"></div>
+    <div id="happening-modal" class="overlay hidden">
+        <div class="lobby-card happening-card">
+            <h2 id="hap-title">ハプニングマス</h2>
+            <div id="hap-kanjis" class="hap-kanjis"></div>
+            <p id="hap-effect" class="status"></p>
+            <div id="hap-controls" class="btn-row"></div>
+        </div>
+    </div>
 
     <script type="module" src="script.js"></script>
 </body>

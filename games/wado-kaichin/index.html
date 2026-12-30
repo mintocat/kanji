@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>和同開珎クイズ | 漢字遊戯門</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <header class="top-bar">
+        <a href="../../index.html" class="back-btn">← 戻る</a>
+        <h1>和同開珎クイズ</h1>
+        <div class="hud">
+            <span id="progress">0 / 3</span>
+            <span id="timer">00:00.0</span>
+            <button id="mute-btn" class="icon-btn" title="音量切替">🔊</button>
+        </div>
+    </header>
+
+    <!-- スタートオーバーレイ -->
+    <div id="start-screen" class="overlay">
+        <div class="start-card">
+            <h2>和同開珎クイズ</h2>
+            <p class="desc">3問の和同開珎が出題されます。<br>下の手書き枠に中央の漢字を書いて、3問すべてクリアせよ！</p>
+            <p id="loading-status" class="loading-status">熟語データを読み込み中...</p>
+            <button id="start-btn" class="primary-btn" disabled>ゲーム開始</button>
+        </div>
+    </div>
+
+    <!-- クリアオーバーレイ -->
+    <div id="clear-screen" class="overlay hidden">
+        <div class="clear-card">
+            <div class="clear-badge">全問正解！</div>
+            <div class="clear-time" id="clear-time">00:00.0</div>
+            <div id="clear-answers" class="clear-answers"></div>
+            <button id="retry-btn" class="primary-btn">もう一度遊ぶ</button>
+        </div>
+    </div>
+
+    <main class="game-layout">
+        <!-- 上部：和同開珎クイズ3問 -->
+        <section id="puzzles-area" class="puzzles-area"></section>
+
+        <!-- 下部：手書き入力エリア -->
+        <section class="handwriting-area">
+            <div class="hw-container">
+                <div class="canvas-wrapper">
+                    <canvas id="hw-canvas" width="280" height="280"></canvas>
+                </div>
+                <div class="hw-side">
+                    <div class="hw-controls">
+                        <button id="undo-btn" class="sub-btn">戻す</button>
+                        <button id="clear-btn" class="sub-btn">クリア</button>
+                    </div>
+                    <div class="candidates-wrap">
+                        <div class="candidates-label">認識候補（上位4つで判定）</div>
+                        <div id="candidates" class="candidates-grid">
+                            <span class="placeholder">ここに候補が出ます</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <!-- 飛行アニメーション用レイヤー -->
+    <div id="fx-layer"></div>
+
+    <script src="script.js"></script>
+</body>
+</html>

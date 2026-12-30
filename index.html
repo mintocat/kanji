@@ -1,180 +1,57 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>漢字双六 | 漢字遊戯門</title>
-    <link rel="icon" href="data:,">
-    <link rel="stylesheet" href="style.css">
+<meta charset="UTF-8">
+<title>漢字遊戯門</title>
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
-    <header class="top-bar">
-        <a href="../../index.html" class="back-btn">← 戻る</a>
-        <h1>漢字双六</h1>
-        <div class="hud">
-            <span id="turn-badge" class="badge">待機中</span>
-            <button id="giveup-btn" class="danger-btn hidden" type="button">ギブアップ</button>
-            <button id="mute-btn" class="icon-btn" type="button">🔊</button>
+<header>
+<h1>漢字遊戯門</h1>
+<p>〜 遊びたい遊戯を選択せよ 〜</p>
+</header>
+
+<main class="menu">
+<div class="card" onclick="location.href='games/kanji-quiz/index.html'">
+<h2>漢字当てクイズ</h2>
+<p>1画ずつ現れる線から熟語を推測せよ</p>
+</div>
+
+<div class="card" onclick="location.href='games/kanji-quiz2/index.html'">
+<h2>漢字当てクイズ2</h2>
+<p>1画ずつ現れる線から熟語を推測せよ</p>
+</div>
+
+<div class="card" onclick="location.href='games/daifugo/index.html'">
+<h2>漢字大富豪</h2>
+<p>画数で攻める出し切りバトル</p>
+</div>
+
+<div class="card" onclick="location.href='games/poker/index.html'">
+<h2>漢字ポーカー</h2>
+<p>部首を組み合わせて役を作れ</p>
+</div>
+
+<div class="card" onclick="location.href='games/rummy/index.html'">
+<h2>漢字ラミー</h2>
+<p>ラミー</p>
+</div>
+
+<div class="card" onclick="location.href='games/shinobi-iroha/index.html'">
+<h2>忍</h2>
+<p>あ</p>
+</div>
+
+<div class="card" onclick="location.href='games/wado-kaichin/index.html'">
+<h2>和同開珎クイズ</h2>
+<p>3</p>
+</div>
+
+        
+        <div class="card" onclick="location.href='games/kanji-sugoroku/index.html'">
+            <h2>漢字双六</h2>
+            <p>双六</p>
         </div>
-    </header>
 
-    <aside id="players-bar" class="players-bar"></aside>
-
-    <!-- ロビー -->
-    <div id="start-screen" class="overlay">
-        <div class="lobby-card">
-            <h2>漢字双六 ロビー</h2>
-            <div class="form-grid">
-                <label class="row">
-                    <span>合言葉（部屋コード）</span>
-                    <input id="room-code" type="text" placeholder="例: SUGO01" maxlength="20">
-                </label>
-                <label class="row">
-                    <span>名前</span>
-                    <input id="player-name" type="text" placeholder="プレイヤー" maxlength="14">
-                </label>
-                <div class="row">
-                    <span>部屋操作</span>
-                    <button id="room-btn" class="sub-btn" type="button">作成 / 参加</button>
-                </div>
-                <label class="row">
-                    <span>テーマ</span>
-                    <select id="theme-select">
-                        <option value="fish">魚偏の漢字</option>
-                        <option value="bird">鳥偏の漢字</option>
-                        <option value="tree">木偏の漢字</option>
-                        <option value="insect">虫偏の漢字</option>
-                        <option value="beast">獣偏の漢字（犭・豸）</option>
-                        <option value="rain">雨冠の漢字</option>
-                        <option value="gate">門構えの漢字</option>
-                        <option value="jukugo">熟語</option>
-                        <option value="hw-fish">手書き：魚偏</option>
-                        <option value="hw-bird">手書き：鳥偏</option>
-                        <option value="hw-tree">手書き：木偏</option>
-                        <option value="hw-insect">手書き：虫偏</option>
-                        <option value="hw-beast">手書き：獣偏</option>
-                        <option value="hw-rain">手書き：雨冠</option>
-                        <option value="hw-gate">手書き：門構え</option>
-                    </select>
-                </label>
-                <label class="row">
-                    <span>マス数（初期30）</span>
-                    <input id="board-size" type="number" min="5" max="120" value="30">
-                </label>
-                <label class="row">
-                    <span>ピッタリゴール</span>
-                    <input id="exact-goal-toggle" type="checkbox" checked>
-                </label>
-                <label class="row">
-                    <span>3ミスでヒント開示</span>
-                    <input id="hint-toggle" type="checkbox" checked>
-                </label>
-                <label class="row">
-                    <span>ハプニングマス比率（%）</span>
-                    <input id="happening-rate" type="number" min="0" max="80" value="20">
-                </label>
-            </div>
-            <p id="load-status" class="status">CSVデータ読み込み中...</p>
-            <p id="room-status" class="status">合言葉を入力して「作成 / 参加」を押してください</p>
-        </div>
-    </div>
-
-    <!-- 待機場 -->
-    <div id="waiting-screen" class="overlay hidden">
-        <div class="lobby-card">
-            <h2>待機場</h2>
-            <p id="waiting-info" class="status"></p>
-            <div id="waiting-players" class="waiting-list"></div>
-            <div class="btn-row">
-                <button id="host-start-btn" class="primary-btn hidden" type="button">ゲーム開始</button>
-                <button id="leave-btn" class="sub-btn" type="button">退出</button>
-            </div>
-        </div>
-    </div>
-
-    <!-- 結果画面 -->
-    <div id="result-screen" class="overlay hidden">
-        <div class="lobby-card">
-            <h2 id="result-title">結果</h2>
-            <p id="result-detail" class="status"></p>
-            <div id="result-history" class="history-list hidden"></div>
-            <div class="btn-row">
-                <button id="rematch-btn" class="primary-btn" type="button">もう一度</button>
-                <button id="lobby-btn" class="sub-btn" type="button">ロビーへ戻る</button>
-            </div>
-        </div>
-    </div>
-
-    <main class="game-main">
-        <!-- 双六盤面 -->
-        <section id="board" class="board-grid"></section>
-
-        <!-- 下部コントロール：3Dサイコロ・解答・カード・手書き -->
-        <section class="control-panel">
-            <div class="dice-box">
-                <div class="scene">
-                    <div id="dice-3d" class="dice">
-                        <div class="face f1">1</div>
-                        <div class="face f2">2</div>
-                        <div class="face f3">3</div>
-                        <div class="face f4">4</div>
-                        <div class="face f5">5</div>
-                        <div class="face f6">6</div>
-                    </div>
-                </div>
-                <button id="roll-btn" class="primary-btn" type="button" disabled>サイコロを振る</button>
-            </div>
-
-            <div class="answer-box">
-                <div id="prompt-box" class="prompt-box">マスの到着を待っています</div>
-                <div id="hint-box" class="hint-box"></div>
-                <div class="answer-row">
-                    <input id="answer-input" type="text" placeholder="読みを入力（ひらがな/カタカナ・Enter可）" disabled>
-                    <button id="submit-ans-btn" class="ok-btn" type="button" disabled>解答</button>
-                    <button id="swap-btn" class="coin-btn" type="button" disabled>コイン入替 (1枚)</button>
-                    <button id="hint-card-btn" class="sub-btn" type="button" disabled>一文字カード</button>
-                    <button id="swap-card-btn" class="sub-btn" type="button" disabled>入替カード</button>
-                </div>
-            </div>
-
-            <div class="hw-box">
-                <div class="hw-head">
-                    <span>手書き（手書きテーマ用）</span>
-                    <button id="hw-clear-btn" class="mini-btn" type="button">消去</button>
-                </div>
-                <canvas id="hw-canvas" width="180" height="180"></canvas>
-            </div>
-        </section>
-    </main>
-
-    <div id="live-typing" class="live-typing hidden"></div>
-    <div id="center-announce" class="center-announce hidden"></div>
-
-    <div id="happening-modal" class="overlay hidden">
-        <div class="lobby-card happening-card">
-            <h2 id="hap-title">ハプニングマス</h2>
-            <div id="hap-kanjis" class="hap-kanjis"></div>
-            <div class="hap-answer-row">
-                <input id="hap-answer-input" type="text" placeholder="どれかの漢字の訓読みを入力（Enter可）">
-                <button id="hap-submit-btn" class="ok-btn" type="button">判定</button>
-            </div>
-            <div id="hap-controls" class="btn-row">
-                <button id="hap-skip-btn" class="sub-btn" type="button">答えず終了（悪い効果）</button>
-            </div>
-        </div>
-    </div>
-
-    <div id="tile-detail-modal" class="overlay hidden">
-        <div class="lobby-card">
-            <h2 id="detail-title"></h2>
-            <p id="detail-readings" class="status"></p>
-            <p id="detail-meaning" class="status"></p>
-            <div class="btn-row">
-                <button id="detail-close-btn" class="primary-btn" type="button">閉じる</button>
-            </div>
-        </div>
-    </div>
-
-    <script type="module" src="script.js"></script>
+</main>
 </body>
-</html>

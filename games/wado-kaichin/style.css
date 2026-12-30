@@ -1,6 +1,9 @@
 * {
     box-sizing: border-box;
     -webkit-tap-highlight-color: transparent;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
 }
 
 body {
@@ -282,6 +285,13 @@ body {
     margin-bottom: 18px;
 }
 
+.clear-actions {
+    display: flex;
+    gap: 10px;
+    justify-content: center;
+    flex-wrap: wrap;
+}
+
 /* メインレイアウト */
 .game-layout {
     flex: 1;
@@ -422,11 +432,17 @@ body {
 
 .canvas-wrapper {
     position: relative;
-    width: min(74vw, 410px, calc(100dvh - 285px));
-    height: min(74vw, 410px, calc(100dvh - 285px));
-    min-width: 210px; min-height: 210px;
-    background: #fffdf8; border-radius: 12px; border: 3px solid #d9b36c;
-    overflow: hidden; touch-action: none;
+    width: min(62vw, 310px, calc(100dvh - 330px));
+    height: min(62vw, 310px, calc(100dvh - 330px));
+    min-width: 180px;
+    min-height: 180px;
+    background: #fffdf8;
+    border-radius: 12px;
+    border: 3px solid #d9b36c;
+    overflow: hidden;
+    touch-action: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
 }
 
 .canvas-wrapper::before, .canvas-wrapper::after { content: ""; position: absolute; pointer-events: none; }

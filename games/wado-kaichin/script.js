@@ -1,5 +1,5 @@
-import { db, ref, set, get, onValue, push, remove } from '../../js/firebase-config.js';
-import { onDisconnect } from "https://www.gstatic.com/firebasejs/10.7.0/firebase-database.js";
+import { db, ref, set, get, onValue, push } from '../../js/firebase-config.js';
+import { onDisconnect, remove } from "https://www.gstatic.com/firebasejs/10.7.0/firebase-database.js";
 
 const GAME_NAME = 'wado-kaichin';
 const PLAYER_COLORS = ['#ff6b6b', '#4ecdc4', '#ffe66d', '#a78bfa', '#fb923c', '#34d399', '#f472b6', '#60a5fa'];

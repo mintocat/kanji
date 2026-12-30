@@ -1,4 +1,26 @@
 // =========================================
+// 0. Firebase 設定（自分のプロジェクト値に置換）
+// =========================================
+const FIREBASE_CONFIG = {
+    apiKey: 'YOUR_API_KEY',
+    authDomain: 'YOUR_PROJECT.firebaseapp.com',
+    databaseURL: 'https://YOUR_PROJECT-default-rtdb.firebaseio.com',
+    projectId: 'YOUR_PROJECT',
+    storageBucket: 'YOUR_PROJECT.appspot.com',
+    messagingSenderId: 'YOUR_SENDER_ID',
+    appId: 'YOUR_APP_ID'
+};
+
+let db = null;
+function initFirebaseIfConfigured() {
+    if (db) return true;
+    if (!window.firebase || FIREBASE_CONFIG.apiKey.startsWith('YOUR_')) return false;
+    if (!firebase.apps.length) firebase.initializeApp(FIREBASE_CONFIG);
+    db = firebase.database();
+    return true;
+}
+
+// =========================================
 // 1. 爽快感重視のWeb Audio API SE
 // =========================================
 let audioCtx = null;
@@ -27,35 +49,34 @@ function playTone(freq, dur, type = 'triangle', delay = 0, gainVal = 0.16, endFr
     osc.stop(t + dur + 0.03);
 }
 
-function playSnapSound() {
-    // 確定ボタンのキレのあるスナップ音
-    playTone(520, 0.07, 'sine', 0, 0.12, 980);
-}
-
-function playMissSound() {
-    playTone(240, 0.14, 'sawtooth', 0, 0.07, 150);
-}
-
+function playSnapSound() { playTone(520, 0.07, 'sine', 0, 0.12, 980); }
+function playMissSound() { playTone(240, 0.14, 'sawtooth', 0, 0.07, 150); }
 function playCorrectSound() {
-    // 爽快な和音アルペジオ＋きらめき
-    const chord = [523.25, 659.25, 783.99, 1046.5, 1567.98];
-    chord.forEach((f, i) => playTone(f, 0.28, 'triangle', i * 0.045, 0.16));
+    [523.25, 659.25, 783.99, 1046.5, 1567.98].forEach((f, i) => playTone(f, 0.28, 'triangle', i * 0.045, 0.16));
     playTone(2093.0, 0.35, 'sine', 0.18, 0.09);
 }
-
 function playAllClearSound() {
-    const fanfare = [523.25, 659.25, 783.99, 1046.5, 1318.5, 1567.98, 2093.0];
-    fanfare.forEach((f, i) => playTone(f, 0.5, 'triangle', i * 0.065, 0.17));
+    [523.25, 659.25, 783.99, 1046.5, 1318.5, 1567.98, 2093.0].forEach((f, i) => playTone(f, 0.5, 'triangle', i * 0.065, 0.17));
 }
-
 function playStartSound() {
     playTone(440, 0.1, 'triangle', 0, 0.12, 660);
     playTone(880, 0.2, 'sine', 0.07, 0.12);
 }
 
 // =========================================
-// 2. 熟語データ読み込み & 和同開珎生成
+// 2. シード付き乱数 & 熟語データ読み込み
 // =========================================
+function mulberry32(seed) {
+    let a = seed >>> 0;
+    return function () {
+        a |= 0;
+        a = (a + 0x6D2B79F5) | 0;
+        let t = Math.imul(a ^ (a >>> 15), 1 | a);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+}
+
 let twoCharJukugo = [];
 let byFirst = new Map();
 let bySecond = new Map();
@@ -98,31 +119,31 @@ function parseJukugo(csvText) {
     }
 }
 
-function shuffle(arr) {
+function shuffleWithRng(arr, rng) {
     const a = arr.slice();
     for (let i = a.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
+        const j = Math.floor(rng() * (i + 1));
         [a[i], a[j]] = [a[j], a[i]];
     }
     return a;
 }
 
-function pickPatternType() {
-    const r = Math.random();
+function pickPatternType(rng) {
+    const r = rng();
     if (r < 0.5) return 1;
     if (r < 0.8) return 2;
     return 3;
 }
 
-function generateOnePuzzle(excludeAnswers = new Set()) {
+function generateOnePuzzle(excludeAnswers, rng) {
     for (let attempt = 0; attempt < 5000; attempt++) {
-        const type = pickPatternType();
-        const seed = twoCharJukugo[Math.floor(Math.random() * twoCharJukugo.length)];
+        const type = pickPatternType(rng);
+        const seed = twoCharJukugo[Math.floor(rng() * twoCharJukugo.length)];
 
         let center;
         if (type === 2) center = seed.second;
         else if (type === 3) center = seed.first;
-        else center = Math.random() < 0.5 ? seed.first : seed.second;
+        else center = rng() < 0.5 ? seed.first : seed.second;
         if (excludeAnswers.has(center)) continue;
 
         const endsWith = (bySecond.get(center) || []).filter(j => j.first !== center);
@@ -132,22 +153,22 @@ function generateOnePuzzle(excludeAnswers = new Set()) {
             const seedIsEnd = seed.second === center;
             let pickedEnd, pickedStart;
             if (seedIsEnd) {
-                const otherEnd = shuffle(endsWith.filter(j => j.word !== seed.word && j.first !== seed.first));
+                const otherEnd = shuffleWithRng(endsWith.filter(j => j.word !== seed.word && j.first !== seed.first), rng);
                 if (otherEnd.length < 1) continue;
                 pickedEnd = [seed, otherEnd[0]];
                 const used = new Set([center, pickedEnd[0].first, pickedEnd[1].first]);
-                const candStart = shuffle(startsWith.filter(j => !used.has(j.second)));
+                const candStart = shuffleWithRng(startsWith.filter(j => !used.has(j.second)), rng);
                 if (candStart.length < 2) continue;
                 const s1 = candStart[0];
                 const s2 = candStart.find(j => j.second !== s1.second);
                 if (!s2) continue;
                 pickedStart = [s1, s2];
             } else {
-                const otherStart = shuffle(startsWith.filter(j => j.word !== seed.word && j.second !== seed.second));
+                const otherStart = shuffleWithRng(startsWith.filter(j => j.word !== seed.word && j.second !== seed.second), rng);
                 if (otherStart.length < 1) continue;
                 pickedStart = [seed, otherStart[0]];
                 const used = new Set([center, pickedStart[0].second, pickedStart[1].second]);
-                const candEnd = shuffle(endsWith.filter(j => !used.has(j.first)));
+                const candEnd = shuffleWithRng(endsWith.filter(j => !used.has(j.first)), rng);
                 if (candEnd.length < 2) continue;
                 const e1 = candEnd[0];
                 const e2 = candEnd.find(j => j.first !== e1.first);
@@ -162,14 +183,14 @@ function generateOnePuzzle(excludeAnswers = new Set()) {
                 solved: false, solvedImg: null
             };
         } else if (type === 2) {
-            const others = shuffle(endsWith.filter(j => j.word !== seed.word && j.first !== seed.first));
+            const others = shuffleWithRng(endsWith.filter(j => j.word !== seed.word && j.first !== seed.first), rng);
             const unique = [seed];
             const used = new Set([center, seed.first]);
             for (const o of others) {
                 if (!used.has(o.first)) { unique.push(o); used.add(o.first); if (unique.length === 4) break; }
             }
             if (unique.length < 4) continue;
-            const s = shuffle(unique);
+            const s = shuffleWithRng(unique, rng);
             return {
                 type, answer: center,
                 top: s[0].first, left: s[1].first, right: s[2].first, bottom: s[3].first,
@@ -177,14 +198,14 @@ function generateOnePuzzle(excludeAnswers = new Set()) {
                 solved: false, solvedImg: null
             };
         } else {
-            const others = shuffle(startsWith.filter(j => j.word !== seed.word && j.second !== seed.second));
+            const others = shuffleWithRng(startsWith.filter(j => j.word !== seed.word && j.second !== seed.second), rng);
             const unique = [seed];
             const used = new Set([center, seed.second]);
             for (const o of others) {
                 if (!used.has(o.second)) { unique.push(o); used.add(o.second); if (unique.length === 4) break; }
             }
             if (unique.length < 4) continue;
-            const s = shuffle(unique);
+            const s = shuffleWithRng(unique, rng);
             return {
                 type, answer: center,
                 top: s[0].second, left: s[1].second, right: s[2].second, bottom: s[3].second,
@@ -193,14 +214,24 @@ function generateOnePuzzle(excludeAnswers = new Set()) {
             };
         }
     }
-    throw new Error('和同開珎の生成に失敗しました');
+    return null;
 }
 
 // =========================================
-// 3. ゲーム進行・タイマー・クリア画面
+// 3. ゲーム状態・対戦同期・クリア画面
 // =========================================
 let puzzles = [];
+let questionCount = 3;
 let anyClearMode = false;
+let playMode = 'solo'; // 'solo' | 'vs-online' | 'vs-local'
+let localTurn = 1; // 1 or 2
+let localRecords = [null, null]; // { timeMs, solvedCount }
+let currentSeed = null;
+
+let playerId = 'p_' + Math.random().toString(36).slice(2, 9);
+let roomRef = null;
+let opponentState = null;
+
 let timerStart = 0;
 let timerId = null;
 let isBusy = false;
@@ -264,25 +295,118 @@ function updateProgress() {
     document.getElementById('progress').textContent = anyClearMode
         ? (solvedCount > 0 ? '達成' : `0 / ${puzzles.length}`)
         : `${solvedCount} / ${puzzles.length}`;
+
+    if (playMode === 'vs-online') {
+        const name = (document.getElementById('player-name').value || '自分').trim();
+        document.getElementById('vs-self').innerHTML =
+            `<span class="vs-name">${name}</span><span class="vs-stat">${solvedCount}/${puzzles.length}問</span>`;
+        syncOnlineProgress(solvedCount, false, 0);
+    } else if (playMode === 'vs-local') {
+        document.getElementById('vs-self').innerHTML =
+            `<span class="vs-name">P${localTurn} 挑戦中</span><span class="vs-stat">${solvedCount}/${puzzles.length}問</span>`;
+    }
 }
 
-function startGame() {
+function subscribeOnlineRoom(code) {
+    if (!initFirebaseIfConfigured()) return;
+    if (roomRef) roomRef.off();
+    roomRef = db.ref(`wado_rooms/${code}`);
+
+    roomRef.on('value', (snap) => {
+        const val = snap.val();
+        if (!val || !val.players) return;
+        const entries = Object.entries(val.players);
+        const opp = entries.find(([id]) => id !== playerId);
+        if (opp) {
+            opponentState = opp[1];
+            const timeText = opponentState.finished ? formatTime(opponentState.timeMs) : '挑戦中...';
+            document.getElementById('vs-opponent').innerHTML =
+                `<span class="vs-name">${opponentState.name || '相手'}</span><span class="vs-stat">${opponentState.solvedCount}/${val.count || questionCount}問 (${timeText})</span>`;
+        } else {
+            document.getElementById('vs-opponent').innerHTML =
+                `<span class="vs-name">相手</span><span class="vs-stat">入室待ち...</span>`;
+        }
+    });
+}
+
+function syncOnlineProgress(solvedCount, finished, timeMs) {
+    if (playMode !== 'vs-online' || !roomRef) return;
+    const name = (document.getElementById('player-name').value || 'プレイヤー').trim();
+    roomRef.child(`players/${playerId}`).set({
+        name,
+        solvedCount,
+        finished,
+        timeMs,
+        updatedAt: Date.now()
+    });
+}
+
+function generatePuzzlesByCount(n, seed) {
+    const rng = mulberry32(seed);
+    const list = [];
+    const used = new Set();
+    for (let i = 0; i < n; i++) {
+        const p = generateOnePuzzle(used, rng);
+        if (!p) break;
+        used.add(p.answer);
+        list.push(p);
+    }
+    return list;
+}
+
+async function startGame() {
     const countInput = document.getElementById('question-count');
-    const n = Math.max(1, Math.min(6, parseInt(countInput.value, 10) || 3));
-    countInput.value = n;
+    // 上限なし（1以上の整数）
+    questionCount = Math.max(1, parseInt(countInput.value, 10) || 1);
+    countInput.value = questionCount;
     anyClearMode = document.getElementById('any-clear-toggle').checked;
+    playMode = document.getElementById('play-mode').value;
+
+    document.getElementById('mode-badge').textContent =
+        playMode === 'solo' ? 'SOLO' : playMode === 'vs-online' ? 'VS ONLINE' : 'VS 2P';
 
     ensureAudio();
     playStartSound();
 
-    puzzles = [];
-    const used = new Set();
-    for (let i = 0; i < n; i++) {
-        const p = generateOnePuzzle(used);
-        used.add(p.answer);
-        puzzles.push(p);
+    if (playMode === 'vs-online') {
+        const code = document.getElementById('room-code').value.trim().toUpperCase();
+        if (!code) {
+            alert('部屋コードを入力してください');
+            return;
+        }
+        if (!initFirebaseIfConfigured()) {
+            alert('FIREBASE_CONFIG を設定してください');
+            return;
+        }
+        subscribeOnlineRoom(code);
+        const snap = await roomRef.get();
+        const roomData = snap.val();
+        if (roomData && roomData.seed) {
+            currentSeed = roomData.seed;
+            questionCount = roomData.count || questionCount;
+        } else {
+            currentSeed = Math.floor(Math.random() * 1e9);
+            await roomRef.set({
+                seed: currentSeed,
+                count: questionCount,
+                createdAt: Date.now()
+            });
+        }
+        document.getElementById('vs-bar').classList.remove('hidden');
+        syncOnlineProgress(0, false, 0);
+    } else if (playMode === 'vs-local') {
+        localTurn = 1;
+        localRecords = [null, null];
+        currentSeed = Math.floor(Math.random() * 1e9);
+        document.getElementById('vs-bar').classList.remove('hidden');
+        document.getElementById('vs-opponent').innerHTML =
+            `<span class="vs-name">P2</span><span class="vs-stat">待機中</span>`;
+    } else {
+        currentSeed = Math.floor(Math.random() * 1e9);
+        document.getElementById('vs-bar').classList.add('hidden');
     }
 
+    puzzles = generatePuzzlesByCount(questionCount, currentSeed);
     renderPuzzles();
     clearCanvas();
     isBusy = false;
@@ -292,10 +416,44 @@ function startGame() {
 }
 
 function showClearScreen(elapsedMs) {
+    const banner = document.getElementById('vs-result-banner');
+    banner.classList.add('hidden');
+
+    if (playMode === 'vs-local') {
+        const solvedCount = puzzles.filter(p => p.solved).length;
+        localRecords[localTurn - 1] = { timeMs: elapsedMs, solvedCount };
+
+        if (localTurn === 1) {
+            // P2の番へ
+            alert(`P1 終了！タイム: ${formatTime(elapsedMs)}。次は P2 の番です。`);
+            localTurn = 2;
+            puzzles = generatePuzzlesByCount(questionCount, currentSeed);
+            renderPuzzles();
+            clearCanvas();
+            startTimer();
+            return;
+        } else {
+            const r1 = localRecords[0];
+            const r2 = localRecords[1];
+            banner.classList.remove('hidden');
+            if (r1.timeMs < r2.timeMs) banner.textContent = `P1 の勝利！（P1: ${formatTime(r1.timeMs)} / P2: ${formatTime(r2.timeMs)}）`;
+            else if (r2.timeMs < r1.timeMs) banner.textContent = `P2 の勝利！（P1: ${formatTime(r1.timeMs)} / P2: ${formatTime(r2.timeMs)}）`;
+            else banner.textContent = '引き分け！';
+        }
+    } else if (playMode === 'vs-online') {
+        banner.classList.remove('hidden');
+        if (opponentState && opponentState.finished) {
+            if (elapsedMs < opponentState.timeMs) banner.textContent = `あなたの勝利！（相手: ${formatTime(opponentState.timeMs)}）`;
+            else if (opponentState.timeMs < elapsedMs) banner.textContent = `相手の勝利！（相手: ${formatTime(opponentState.timeMs)}）`;
+            else banner.textContent = '引き分け！';
+        } else {
+            banner.textContent = '先にゴール！相手の完了を待っています...';
+        }
+    }
+
     document.getElementById('clear-badge').textContent = anyClearMode ? '1問正解 CLEAR!' : '全問正解 CLEAR!';
     document.getElementById('clear-time').textContent = formatTime(elapsedMs);
 
-    // 出題された全ての問題に答えを当てはめて表示
     const grid = document.getElementById('clear-puzzles');
     grid.innerHTML = puzzles.map((p) => {
         const center = p.solvedImg
@@ -525,6 +683,8 @@ async function confirmHandwriting() {
         const isCleared = anyClearMode ? true : puzzles.every(p => p.solved);
         if (isCleared) {
             const elapsed = stopTimer();
+            const solvedCount = puzzles.filter(p => p.solved).length;
+            syncOnlineProgress(solvedCount, true, elapsed);
             playAllClearSound();
             await new Promise(r => setTimeout(r, 320));
             showClearScreen(elapsed);
@@ -541,6 +701,27 @@ async function confirmHandwriting() {
     confirmBtn.disabled = false;
     isBusy = false;
 }
+
+// ロビーUI制御
+document.getElementById('play-mode').addEventListener('change', (e) => {
+    const box = document.getElementById('online-room-box');
+    box.classList.toggle('hidden', e.target.value !== 'vs-online');
+});
+
+document.getElementById('create-room-btn').addEventListener('click', async () => {
+    const input = document.getElementById('room-code');
+    const code = (input.value.trim().toUpperCase() || Math.random().toString(36).slice(2, 8).toUpperCase());
+    input.value = code;
+    if (!initFirebaseIfConfigured()) {
+        document.getElementById('room-status').textContent = 'FIREBASE_CONFIG 未設定（ローカル動作不可）';
+        return;
+    }
+    const n = Math.max(1, parseInt(document.getElementById('question-count').value, 10) || 3);
+    const seed = Math.floor(Math.random() * 1e9);
+    await db.ref(`wado_rooms/${code}`).set({ seed, count: n, createdAt: Date.now() });
+    subscribeOnlineRoom(code);
+    document.getElementById('room-status').textContent = `部屋「${code}」を作成しました（${n}問）`;
+});
 
 document.getElementById('confirm-btn').addEventListener('click', confirmHandwriting);
 document.getElementById('start-btn').addEventListener('click', startGame);

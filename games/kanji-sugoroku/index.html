@@ -129,7 +129,7 @@
                 <div id="prompt-box" class="prompt-box">マスの到着を待っています</div>
                 <div id="hint-box" class="hint-box"></div>
                 <div class="answer-row">
-                    <input id="answer-input" type="text" placeholder="読みを入力（ひらがな/カタカナ）" disabled>
+                    <input id="answer-input" type="text" placeholder="読みを入力（ひらがな/カタカナ・Enter可）" disabled>
                     <button id="submit-ans-btn" class="ok-btn" type="button" disabled>解答</button>
                     <button id="swap-btn" class="coin-btn" type="button" disabled>コイン入替 (1枚)</button>
                     <button id="hint-card-btn" class="sub-btn" type="button" disabled>一文字カード</button>
@@ -147,13 +147,31 @@
         </section>
     </main>
 
+    <div id="live-typing" class="live-typing hidden"></div>
     <div id="center-announce" class="center-announce hidden"></div>
+
     <div id="happening-modal" class="overlay hidden">
         <div class="lobby-card happening-card">
             <h2 id="hap-title">ハプニングマス</h2>
             <div id="hap-kanjis" class="hap-kanjis"></div>
-            <p id="hap-effect" class="status"></p>
-            <div id="hap-controls" class="btn-row"></div>
+            <div class="hap-answer-row">
+                <input id="hap-answer-input" type="text" placeholder="どれかの漢字の訓読みを入力（Enter可）">
+                <button id="hap-submit-btn" class="ok-btn" type="button">判定</button>
+            </div>
+            <div id="hap-controls" class="btn-row">
+                <button id="hap-skip-btn" class="sub-btn" type="button">答えず終了（悪い効果）</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="tile-detail-modal" class="overlay hidden">
+        <div class="lobby-card">
+            <h2 id="detail-title"></h2>
+            <p id="detail-readings" class="status"></p>
+            <p id="detail-meaning" class="status"></p>
+            <div class="btn-row">
+                <button id="detail-close-btn" class="primary-btn" type="button">閉じる</button>
+            </div>
         </div>
     </div>
 

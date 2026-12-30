@@ -11,13 +11,14 @@
         <a href="../../index.html" class="back-btn">← 戻る</a>
         <h1>和同開珎クイズ</h1>
         <div class="hud">
+            <span id="mode-badge" class="mode-badge">SOLO</span>
             <span id="progress">0 / 3</span>
             <span id="timer">00:00.0</span>
             <button id="mute-btn" class="icon-btn" title="音量切替">🔊</button>
         </div>
     </header>
 
-    <!-- ロビー（スタートオーバーレイ） -->
+    <!-- ロビー -->
     <div id="start-screen" class="overlay">
         <div class="start-card">
             <h2>和同開珎クイズ</h2>
@@ -25,9 +26,28 @@
 
             <div class="lobby-options">
                 <label class="option-row">
-                    <span>出題数（n問）</span>
-                    <input id="question-count" type="number" min="1" max="6" value="3">
+                    <span>モード</span>
+                    <select id="play-mode">
+                        <option value="solo">ソロ</option>
+                        <option value="vs-online">オンライン対戦（Firebase）</option>
+                        <option value="vs-local">交代対戦（2Pパス＆プレイ）</option>
+                    </select>
                 </label>
+
+                <div id="online-room-box" class="online-room-box hidden">
+                    <div class="room-row">
+                        <input id="room-code" type="text" placeholder="部屋コード（例: WADO01）" maxlength="16">
+                        <button id="create-room-btn" type="button" class="mini-btn">作成</button>
+                    </div>
+                    <input id="player-name" type="text" placeholder="あなたの名前（例: 太郎）" maxlength="12">
+                    <div id="room-status" class="room-status">部屋コードを入力して入室または作成</div>
+                </div>
+
+                <label class="option-row">
+                    <span>出題数（n問・上限なし）</span>
+                    <input id="question-count" type="number" min="1" value="3">
+                </label>
+
                 <label class="option-row toggle-row">
                     <span>1問でも正解したらクリア</span>
                     <input id="any-clear-toggle" type="checkbox">
@@ -40,10 +60,24 @@
         </div>
     </div>
 
-    <!-- クリアオーバーレイ -->
+    <!-- 対戦中の相手進捗バー -->
+    <div id="vs-bar" class="vs-bar hidden">
+        <div class="vs-side" id="vs-self">
+            <span class="vs-name">自分</span>
+            <span class="vs-stat">0問 / 00:00.0</span>
+        </div>
+        <div class="vs-divider">VS</div>
+        <div class="vs-side" id="vs-opponent">
+            <span class="vs-name">相手</span>
+            <span class="vs-stat">待機中...</span>
+        </div>
+    </div>
+
+    <!-- クリア / 勝敗オーバーレイ -->
     <div id="clear-screen" class="overlay hidden">
         <div class="clear-card">
             <div class="clear-badge" id="clear-badge">CLEAR!</div>
+            <div id="vs-result-banner" class="vs-result-banner hidden"></div>
             <div class="clear-time" id="clear-time">00:00.0</div>
             <div id="clear-puzzles" class="clear-puzzles-grid"></div>
             <button id="retry-btn" class="primary-btn">ロビーへ戻る</button>
@@ -51,10 +85,8 @@
     </div>
 
     <main class="game-layout">
-        <!-- 上部：和同開珎クイズn問 -->
         <section id="puzzles-area" class="puzzles-area"></section>
 
-        <!-- 下部：手書き入力エリア -->
         <section class="handwriting-area">
             <div class="top-candidates-bar">
                 <span class="cand-title">候補</span>
@@ -76,6 +108,10 @@
     </main>
 
     <div id="fx-layer"></div>
+
+    <!-- Firebase Realtime Database (compat) -->
+    <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
     <script src="script.js"></script>
 </body>
 </html>

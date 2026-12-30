@@ -1,29 +1,21 @@
 import { db, ref, set, get, onValue, push, remove } from '../../js/firebase-config.js';
-import { onDisconnect } from "https://www.gstatic.com/firebasejs/10.7.0/firebase-database.js";
-import { loadSugorokuData, pickQuestion, recognizeTop4Kanji, toHiragana, JIS_COLORS } from './engine.js';
+import { onDisconnect } from "https://www.gstatic.com/firebasejs/10.7.0/firebase-database.js';
+import {
+    loadSugorokuData, pickQuestion, pickJis1to4Kanji, pickWeighted, randRangeInt,
+    buildHintString, recognizeTop4Kanji, toHiragana,
+    HAPPENING_GOOD_EFFECTS, HAPPENING_BAD_EFFECTS, JIS_COLORS
+} from './engine.js';
 
 const GAME_NAME = 'kanji-sugoroku';
-const COLORS = ['#ff6b6b', '#4ecdc4', '#ffe66d', '#a78bfa', '#fb923c', '#34d399', '#f472b6', '#60a5fa'];
+const COLORS = ['#c53030', '#2b6cb0', '#2f855a', '#6b46c1', '#dd6b20', '#b83280', '#2c7a7b', '#744210'];
 const DICE_ROT = {
-    1: 'rotateX(0deg) rotateY(0deg)',
-    2: 'rotateY(-90deg)',
-    3: 'rotateY(180deg)',
-    4: 'rotateY(90deg)',
-    5: 'rotateX(-90deg)',
-    6: 'rotateX(90deg)'
+    1: 'rotateX(0deg) rotateY(0deg)', 2: 'rotateY(-90deg)', 3: 'rotateY(180deg)',
+    4: 'rotateY(90deg)', 5: 'rotateX(-90deg)', 6: 'rotateX(90deg)'
 };
 
-let dataset = null;
-let roomId = null;
-let unsub = null;
-let roomState = null;
-let players = {};
-let tiles = [];
-let turnOrder = [];
-let pendingRoll = null; // { targetIdx, prevIdx, isNew, swapped }
-let seenLogs = new Set();
-let isMuted = false;
-let diceAngleX = 0, diceAngleY = 0;
+let dataset = null, roomId = null, unsub = null, roomState = null, players = {}, tiles = [];
+let isMuted = false, bgmTimer = null, diceAngleX = 0, diceAngleY = 0, announceTimer = null;
+let myHintReveals = {}; // key: `${tileIdx}_${ansIdx}` -> [charIdx...]
 
 function myId() {
     let id = sessionStorage.getItem('myPlayerId');
@@ -35,33 +27,59 @@ function colorOf(id) {
     for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0;
     return COLORS[h % COLORS.length];
 }
-function beep(freq, dur = 0.14) {
-    if (isMuted) return;
-    const ctx = new (window.AudioContext || window.webkitAudioContext)();
-    const osc = ctx.createOscillator();
-    const g = ctx.createGain();
-    osc.frequency.value = freq;
-    g.gain.value = 0.12;
-    osc.connect(g); g.connect(ctx.destination);
-    osc.start(); osc.stop(ctx.currentTime + dur);
+
+// BGM & SE
+let audioCtx = null;
+function ensureAudio() {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
 }
-function appendLog(text) {
-    const el = document.getElementById('feed-log');
-    const div = document.createElement('div');
-    div.textContent = text;
-    el.prepend(div);
+function playTone(freq, dur, type = 'triangle', gainVal = 0.12, delay = 0) {
+    if (isMuted) return;
+    ensureAudio();
+    const t = audioCtx.currentTime + delay;
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+    o.type = type; o.frequency.setValueAtTime(freq, t);
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.exponentialRampToValueAtTime(gainVal, t + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g); g.connect(audioCtx.destination);
+    o.start(t); o.stop(t + dur + 0.03);
+}
+function seDice() { [380, 460, 540, 660].forEach((f, i) => playTone(f, 0.07, 'sine', 0.09, i * 0.06)); }
+function seCorrect() { [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => playTone(f, 0.25, 'triangle', 0.15, i * 0.05)); }
+function seWrong() { [280, 210].forEach((f, i) => playTone(f, 0.18, 'sawtooth', 0.09, i * 0.09)); }
+function seCoin() { [987.77, 1318.5].forEach((f, i) => playTone(f, 0.14, 'sine', 0.12, i * 0.06)); }
+function seGoal() { [523.25, 659.25, 783.99, 1046.5, 1318.5, 1567.98].forEach((f, i) => playTone(f, 0.4, 'triangle', 0.16, i * 0.07)); }
+
+function startBgm() {
+    if (bgmTimer) return;
+    const notes = [261.63, 329.63, 392.0, 329.63, 293.66, 392.0, 440.0, 392.0];
+    let idx = 0;
+    bgmTimer = setInterval(() => {
+        if (isMuted) return;
+        playTone(notes[idx % notes.length], 0.55, 'sine', 0.03, 0);
+        idx++;
+    }, 650);
 }
 
-// 手書きキャンバス
+function showCenterAnnounce(text, kind = 'neutral', ms = 2200) {
+    const el = document.getElementById('center-announce');
+    el.textContent = text;
+    el.className = `center-announce ${kind}`;
+    clearTimeout(announceTimer);
+    announceTimer = setTimeout(() => el.classList.add('hidden'), ms);
+}
+
+// 手書き
 const hwCanvas = document.getElementById('hw-canvas');
 const hwCtx = hwCanvas.getContext('2d');
 let strokes = [], curStroke = null, drawing = false;
-hwCtx.lineWidth = 8; hwCtx.lineCap = 'round'; hwCtx.strokeStyle = '#1a1410';
+hwCtx.lineWidth = 8; hwCtx.lineCap = 'round'; hwCtx.strokeStyle = '#2b1d10';
 hwCanvas.addEventListener('pointerdown', e => {
     hwCanvas.setPointerCapture(e.pointerId);
     const r = hwCanvas.getBoundingClientRect();
-    const x = e.clientX - r.left, y = e.clientY - r.top;
-    drawing = true; curStroke = { x: [x], y: [y], t: [Date.now()] }; strokes.push(curStroke);
+    drawing = true; curStroke = { x: [e.clientX - r.left], y: [e.clientY - r.top], t: [Date.now()] }; strokes.push(curStroke);
 });
 hwCanvas.addEventListener('pointermove', e => {
     if (!drawing || !curStroke) return;
@@ -73,60 +91,111 @@ hwCanvas.addEventListener('pointermove', e => {
 hwCanvas.addEventListener('pointerup', () => { drawing = false; curStroke = null; });
 document.getElementById('hw-clear-btn').addEventListener('click', () => { strokes = []; hwCtx.clearRect(0, 0, hwCanvas.width, hwCanvas.height); });
 
-function buildBoardTiles(size, theme) {
+function computeMoveCandidates(fromPos, diceNum) {
+    const maxIdx = tiles.length - 1;
+    const exactGoal = roomState?.exactGoal !== false;
+    const raw = fromPos + diceNum;
+    if (raw <= maxIdx) return [raw];
+    if (!exactGoal) return [maxIdx];
+    const bounce = maxIdx - (raw - maxIdx);
+    return [Math.max(0, bounce)];
+}
+
+function buildBoardTiles(size, theme, hapRate) {
+    const used = new Set();
     const arr = [];
     for (let i = 0; i < size; i++) {
-        if (i === 0) {
-            arr.push({ index: 0, label: 'START', jisLabel: '', revealed: true, solvedBy: [], question: null });
-        } else {
-            const q = pickQuestion(theme, dataset);
-            arr.push({ index: i, label: '？', jisLabel: q.jisLabel, revealed: false, solvedBy: [], question: q });
-        }
+        const q = pickQuestion(theme, dataset, used);
+        used.add(q.prompt);
+        const isHappening = i > 0 && i < size - 1 && (Math.random() * 100 < hapRate);
+        arr.push({
+            index: i,
+            isHappening,
+            revealed: i === 0, // スタートも漢字問題だが初期表示
+            solvedBy: [],
+            question: q,
+            history: [q.prompt]
+        });
     }
     return arr;
 }
 
 function renderPlayers() {
-    const bar = document.getElementById('players-bar');
-    bar.innerHTML = Object.entries(players).map(([pid, p]) =>
-        `<div class="player-chip" style="--c:${p.color || colorOf(pid)}"><span class="dot"></span>${p.name} (${p.pos ?? 0}マス / コイン${p.coins ?? 0})</div>`
+    const uid = myId();
+    document.getElementById('players-bar').innerHTML = Object.entries(players).map(([pid, p]) =>
+        `<div class="player-chip ${roomState?.turnPlayerId === pid ? 'active-turn' : ''}" style="--c:${p.color || colorOf(pid)}">
+            <span class="dot"></span>${p.name} (${p.pos ?? 0}マス / コイン${p.coins ?? 0} / 札:${(p.hintCards ?? 0)}枚・替:${(p.swapCards ?? 0)}枚${p.stopMarker ? ` / 止${p.stopMarker}` : ''})
+        </div>`
     ).join('');
 }
 
 function renderBoard() {
-    const board = document.getElementById('board');
-    board.innerHTML = tiles.map((t, i) => {
-        const jisColor = JIS_COLORS[t.jisLabel] || '#cbd5e0';
+    const uid = myId();
+    const me = players[uid];
+    const candidates = (roomState?.turnPlayerId === uid && roomState?.phase === 'choose_move')
+        ? (roomState.moveCandidates || [])
+        : [];
+
+    document.getElementById('board').innerHTML = tiles.map((t, i) => {
+        const jisColor = JIS_COLORS[t.jisLabel] || '#666';
         const tokens = Object.entries(players)
             .filter(([, p]) => (p.pos ?? 0) === i)
-            .map(([pid, p]) => `<span class="token" style="--c:${p.color || colorOf(pid)}" title="${p.name}"></span>`).join('');
-        const text = i === 0 ? '起' : (t.revealed ? t.question.prompt : '？');
-        const jisBadge = t.jisLabel ? `<span class="tile-jis" style="--jis-color:${jisColor}">${t.jisLabel}</span>` : '';
-        return `<div class="tile ${i === tiles.length - 1 ? 'goal' : ''}">
-            <span class="tile-num">${i === 0 ? 'START' : i}</span>${jisBadge}
+            .map(([pid, p]) => `<span class="token ${pid === uid ? 'me' : ''}" style="--c:${p.color || colorOf(pid)}" title="${p.name}"></span>`).join('');
+        const text = t.revealed ? t.question.prompt : '？';
+        const cls = [
+            'tile',
+            i === tiles.length - 1 ? 'goal' : '',
+            t.isHappening ? 'happening' : '',
+            candidates.includes(i) ? 'candidate-move' : '',
+            (me?.pos ?? 0) === i ? 'my-pos' : ''
+        ].filter(Boolean).join(' ');
+        return `<div class="${cls}" data-idx="${i}">
+            <span class="tile-num">${i === 0 ? '起' : i}${t.isHappening ? '★' : ''}</span>
+            <span class="tile-jis" style="--jis-color:${jisColor}">${t.jisLabel}</span>
             <div class="tile-kanji">${text}</div>
             <div class="tile-tokens">${tokens}</div>
         </div>`;
     }).join('');
+
+    // 移動先候補クリックで移動確定
+    document.querySelectorAll('.tile.candidate-move').forEach(el => {
+        el.addEventListener('click', () => chooseMoveTarget(Number(el.dataset.idx)));
+    });
+}
+
+function updateHintDisplay(tileIdx) {
+    const t = tiles[tileIdx];
+    if (!t || !roomState?.hintEnabled) { document.getElementById('hint-box').textContent = ''; return; }
+    const misses = roomState.missCounts?.[tileIdx] || 0;
+    const ans = t.question.answers[0] || '';
+    const autoRevealed = Math.floor(misses / 3);
+    const manual = myHintReveals[`${tileIdx}_0`] || [];
+    const indices = new Set(manual);
+    for (let k = 0; k < Math.min(autoRevealed, ans.length); k++) indices.add(k);
+    document.getElementById('hint-box').textContent = misses >= 3 || manual.length ? `ヒント: ${buildHintString(ans, Array.from(indices))}` : '';
 }
 
 function updateTurnUI() {
-    const activeId = roomState?.turnPlayerId;
-    const isMyTurn = activeId === myId();
-    const me = players[myId()];
-    document.getElementById('turn-badge').textContent = isMyTurn ? 'あなたの番' : `${players[activeId]?.name || '相手'}の番`;
-    document.getElementById('roll-btn').disabled = !(isMyTurn && roomState?.phase === 'roll');
+    const uid = myId();
+    const me = players[uid] || {};
+    const isMyTurn = roomState?.turnPlayerId === uid;
+    document.getElementById('turn-badge').textContent = isMyTurn ? 'あなたの番' : `${players[roomState?.turnPlayerId]?.name || '相手'}の番`;
+
+    const canRoll = isMyTurn && roomState?.phase === 'roll';
+    document.getElementById('roll-btn').disabled = !canRoll;
+
     const canAnswer = isMyTurn && roomState?.phase === 'answer';
     document.getElementById('answer-input').disabled = !canAnswer;
     document.getElementById('submit-ans-btn').disabled = !canAnswer;
-    document.getElementById('swap-btn').disabled = !(canAnswer && (me?.coins ?? 0) >= 1 && !roomState?.swappedThisTurn);
+    document.getElementById('swap-btn').disabled = !(canAnswer && (me.coins ?? 0) >= 1);
+    document.getElementById('hint-card-btn').disabled = !(canAnswer && (me.hintCards ?? 0) >= 1);
+    document.getElementById('swap-card-btn').disabled = !(canAnswer && (me.swapCards ?? 0) >= 1);
 }
 
 async function createOrJoinRoom() {
     const input = document.getElementById('room-code');
     const code = (input.value.trim() || Math.random().toString(36).slice(2, 8)).toUpperCase();
-    input.value = code;
-    roomId = code;
+    input.value = code; roomId = code;
 
     const uid = myId();
     const name = (document.getElementById('player-name').value || 'プレイヤー').trim();
@@ -134,16 +203,22 @@ async function createOrJoinRoom() {
     const snap = await get(stateRef);
 
     if (!snap.exists()) {
-        const size = Math.max(5, parseInt(document.getElementById('board-size').value, 10) || 30);
-        const theme = document.getElementById('theme-select').value;
-        await set(stateRef, { status: 'waiting', hostId: uid, boardSize: size, theme, phase: 'roll', turnPlayerId: uid });
-        document.getElementById('room-status').textContent = `部屋「${roomId}」を作成しました`;
+        await set(stateRef, {
+            status: 'waiting', hostId: uid,
+            boardSize: Math.max(5, parseInt(document.getElementById('board-size').value, 10) || 30),
+            theme: document.getElementById('theme-select').value,
+            exactGoal: document.getElementById('exact-goal-toggle').checked,
+            hintEnabled: document.getElementById('hint-toggle').checked,
+            happeningRate: Math.max(0, parseInt(document.getElementById('happening-rate').value, 10) || 20),
+            phase: 'roll', turnPlayerId: uid, missCounts: {}
+        });
+        document.getElementById('room-status').textContent = `部屋「${roomId}」を作成`;
     } else {
-        document.getElementById('room-status').textContent = `部屋「${roomId}」に参加しました`;
+        document.getElementById('room-status').textContent = `部屋「${roomId}」に参加`;
     }
 
     const pRef = ref(db, `rooms/${GAME_NAME}/${roomId}/players/${uid}`);
-    await set(pRef, { name, color: colorOf(uid), pos: 0, coins: 0, gaveUp: false });
+    await set(pRef, { name, color: colorOf(uid), pos: 0, coins: 0, hintCards: 0, swapCards: 0, stopMarker: 0 });
     try { await onDisconnect(pRef).remove(); } catch (_) {}
 
     document.getElementById('start-screen').classList.add('hidden');
@@ -159,16 +234,10 @@ function subscribeRoom() {
         if (!val) return;
         roomState = val.state || {};
         players = val.players || {};
+        if (Object.keys(players).length === 0) { await remove(ref(db, `rooms/${GAME_NAME}/${roomId}`)); return; }
 
-        if (Object.keys(players).length === 0) {
-            await remove(ref(db, `rooms/${GAME_NAME}/${roomId}`));
-            return;
-        }
-
-        turnOrder = Object.keys(players);
         renderPlayers();
-
-        document.getElementById('waiting-info').textContent = `合言葉: ${roomId} / ${roomState.boardSize}マス`;
+        document.getElementById('waiting-info').textContent = `合言葉: ${roomId} / ${roomState.boardSize}マス / ハプニング${roomState.happeningRate}%`;
         document.getElementById('waiting-players').innerHTML = Object.entries(players)
             .map(([pid, p]) => `<div class="waiting-item" style="--c:${p.color}">${p.name}${pid === roomState.hostId ? ' [HOST]' : ''}</div>`).join('');
         document.getElementById('host-start-btn').classList.toggle('hidden', roomState.hostId !== uid);
@@ -176,25 +245,41 @@ function subscribeRoom() {
         if (val.tiles) tiles = val.tiles;
         renderBoard();
 
-        if (val.logs) {
-            for (const [k, v] of Object.entries(val.logs)) {
-                if (!seenLogs.has(k)) { seenLogs.add(k); appendLog(v.text); }
-            }
+        if (val.announce && val.announce.id !== roomState.lastAnnounceId) {
+            showCenterAnnounce(val.announce.text, val.announce.kind || 'neutral', 2400);
         }
 
         if (roomState.status === 'playing') {
             document.getElementById('waiting-screen').classList.add('hidden');
             document.getElementById('result-screen').classList.add('hidden');
             document.getElementById('giveup-btn').classList.remove('hidden');
-            const targetTile = tiles[roomState.pendingTileIdx];
-            document.getElementById('prompt-box').textContent = targetTile
-                ? `${players[roomState.turnPlayerId]?.name} が ${roomState.pendingTileIdx}マス目に停止 → 「${targetTile.question.prompt}」`
-                : 'サイコロを振ってください';
+            startBgm();
+
+            const me = players[uid];
+            if (roomState.turnPlayerId === uid && roomState.phase === 'roll' && (me?.stopMarker || 0) > 0 && !roomState.stopChecked) {
+                await handleStopMarkerCheck(me.stopMarker);
+                return;
+            }
+
+            const idx = roomState.pendingTileIdx;
+            if (roomState.phase === 'choose_move') {
+                document.getElementById('prompt-box').textContent = '光っている移動先候補のマスをクリックしてください';
+            } else if (idx != null && tiles[idx]) {
+                document.getElementById('prompt-box').textContent = `${idx}マス目「${tiles[idx].question.prompt}」の読みを解答`;
+                updateHintDisplay(idx);
+            } else {
+                document.getElementById('prompt-box').textContent = 'サイコロを振ってください';
+                document.getElementById('hint-box').textContent = '';
+            }
             updateTurnUI();
         } else if (roomState.status === 'finished') {
             document.getElementById('giveup-btn').classList.add('hidden');
             document.getElementById('result-title').textContent = roomState.resultTitle || '終了';
             document.getElementById('result-detail').textContent = roomState.resultDetail || '';
+            const hist = document.getElementById('result-history');
+            hist.classList.remove('hidden');
+            hist.className = 'history-list';
+            hist.innerHTML = tiles.map(t => `<div class="history-row">${t.index === 0 ? '起' : t.index}マス: ${t.question.prompt} → 答え: ${t.question.answers.join(' / ')} (履歴: ${(t.history || []).join(' → ')})</div>`).join('');
             document.getElementById('result-screen').classList.remove('hidden');
         }
     });
@@ -203,41 +288,58 @@ function subscribeRoom() {
 async function hostStartGame() {
     const size = Math.max(5, parseInt(document.getElementById('board-size').value, 10) || 30);
     const theme = document.getElementById('theme-select').value;
-    const generated = buildBoardTiles(size, theme);
+    const exactGoal = document.getElementById('exact-goal-toggle').checked;
+    const hintEnabled = document.getElementById('hint-toggle').checked;
+    const happeningRate = Math.max(0, parseInt(document.getElementById('happening-rate').value, 10) || 20);
+
+    const generated = buildBoardTiles(size, theme, happeningRate);
     await set(ref(db, `rooms/${GAME_NAME}/${roomId}/tiles`), generated);
-    await remove(ref(db, `rooms/${GAME_NAME}/${roomId}/logs`));
+
+    // 全プレイヤー完全リセット
+    for (const [pid, p] of Object.entries(players)) {
+        await set(ref(db, `rooms/${GAME_NAME}/${roomId}/players/${pid}`), {
+            name: p.name, color: p.color, pos: 0, coins: 0, hintCards: 0, swapCards: 0, stopMarker: 0
+        });
+    }
+    myHintReveals = {};
     const firstTurn = Object.keys(players)[0] || myId();
     await set(ref(db, `rooms/${GAME_NAME}/${roomId}/state`), {
-        ...roomState, status: 'playing', boardSize: size, theme,
-        phase: 'roll', turnPlayerId: firstTurn, pendingTileIdx: null, swappedThisTurn: false
+        ...roomState, status: 'playing', boardSize: size, theme, exactGoal, hintEnabled, happeningRate,
+        phase: 'roll', turnPlayerId: firstTurn, pendingTileIdx: null, moveCandidates: [], missCounts: {}, stopChecked: false
     });
+    await set(ref(db, `rooms/${GAME_NAME}/${roomId}/announce`), { id: Date.now(), text: 'ゲーム開始！', kind: 'neutral' });
 }
 
-function animateDice(num) {
-    diceAngleX += 360;
-    diceAngleY += 360;
-    const dice = document.getElementById('dice-3d');
-    dice.style.transform = `rotateX(${diceAngleX}deg) rotateY(${diceAngleY}deg) ${DICE_ROT[num]}`;
+async function handleStopMarkerCheck(k) {
+    const ans = prompt(`足止めマーカー(残${k})解除チェック：${k}文字の漢字が出現！読みを入力（キャンセルで休み）`);
+    const uid = myId();
+    const order = Object.keys(players);
+    const nextTurn = order[(order.indexOf(uid) + 1) % order.length];
+    if (ans && toHiragana(ans).length === k) {
+        await set(ref(db, `rooms/${GAME_NAME}/${roomId}/players/${uid}/stopMarker`), 0);
+        await set(ref(db, `rooms/${GAME_NAME}/${roomId}/state/stopChecked`), false);
+        await set(ref(db, `rooms/${GAME_NAME}/${roomId}/announce`), { id: Date.now(), text: `${players[uid].name} が足止め解除！`, kind: 'correct' });
+    } else {
+        await set(ref(db, `rooms/${GAME_NAME}/${roomId}/state`), { ...roomState, phase: 'roll', turnPlayerId: nextTurn, stopChecked: false });
+        await set(ref(db, `rooms/${GAME_NAME}/${roomId}/announce`), { id: Date.now(), text: `${players[uid].name} は足止めで休み`, kind: 'wrong' });
+    }
 }
 
 async function handleRollDice() {
     const uid = myId();
     const num = Math.floor(Math.random() * 6) + 1;
-    animateDice(num);
-    beep(620);
+    seDice();
+    diceAngleX += 360; diceAngleY += 360;
+    document.getElementById('dice-3d').style.transform = `rotateX(${diceAngleX}deg) rotateY(${diceAngleY}deg) ${DICE_ROT[num]}`;
 
-    const me = players[uid];
-    const maxIdx = tiles.length - 1;
-    let nextIdx = (me.pos ?? 0) + num;
-    if (nextIdx > maxIdx) nextIdx = maxIdx - (nextIdx - maxIdx); // 折り返し
+    const cands = computeMoveCandidates(players[uid].pos ?? 0, num);
+    await set(ref(db, `rooms/${GAME_NAME}/${roomId}/state`), { ...roomState, phase: 'choose_move', moveCandidates: cands });
+    await set(ref(db, `rooms/${GAME_NAME}/${roomId}/announce`), { id: Date.now(), text: `${players[uid].name} が ${num} を出した！`, kind: 'neutral' });
+}
 
-    tiles[nextIdx].revealed = true;
-    await set(ref(db, `rooms/${GAME_NAME}/${roomId}/tiles/${nextIdx}/revealed`), true);
-    await set(ref(db, `rooms/${GAME_NAME}/${roomId}/state`), {
-        ...roomState, phase: 'answer', pendingTileIdx: nextIdx, swappedThisTurn: false
-    });
-    const logRef = push(ref(db, `rooms/${GAME_NAME}/${roomId}/logs`));
-    await set(logRef, { text: `${me.name} が ${num} を出し、${nextIdx}マス目の「${tiles[nextIdx].question.prompt}」を開封` });
+async function chooseMoveTarget(idx) {
+    await set(ref(db, `rooms/${GAME_NAME}/${roomId}/tiles/${idx}/revealed`), true);
+    await set(ref(db, `rooms/${GAME_NAME}/${roomId}/state`), { ...roomState, phase: 'answer', pendingTileIdx: idx, moveCandidates: [] });
 }
 
 async function handleSubmitAnswer() {
@@ -247,90 +349,182 @@ async function handleSubmitAnswer() {
     const tile = tiles[idx];
     if (!tile) return;
 
+    let label = document.getElementById('answer-input').value.trim();
     let isCorrect = false;
-    let answerLabel = document.getElementById('answer-input').value.trim();
-
     if (tile.question.isHandwriting) {
         const top4 = await recognizeTop4Kanji(strokes, hwCanvas.width, hwCanvas.height);
-        answerLabel = `手書き[${top4.join(',')}]`;
+        label = `手書き[${top4.join(',')}]`;
         const kunSet = new Set();
         top4.forEach(ch => (dataset.kanjiMap.get(ch)?.kunNoOkuri || []).forEach(k => kunSet.add(k)));
         isCorrect = tile.question.answers.some(a => kunSet.has(a));
     } else {
-        const norm = toHiragana(answerLabel);
-        isCorrect = tile.question.answers.includes(norm);
+        isCorrect = tile.question.answers.includes(toHiragana(label));
     }
 
-    const logRef = push(ref(db, `rooms/${GAME_NAME}/${roomId}/logs`));
-    await set(logRef, { text: `${me.name} の解答「${answerLabel}」→ ${isCorrect ? '正解！' : '不正解'}` });
-
-    const nextTurn = turnOrder[(turnOrder.indexOf(uid) + 1) % turnOrder.length];
+    const order = Object.keys(players);
+    const nextTurn = order[(order.indexOf(uid) + 1) % order.length];
 
     if (isCorrect) {
-        beep(980, 0.22);
-        const firstTime = !tile.solvedBy || tile.solvedBy.length === 0;
-        const nextSolvedBy = Array.from(new Set([...(tile.solvedBy || []), uid]));
-        await set(ref(db, `rooms/${GAME_NAME}/${roomId}/tiles/${idx}/solvedBy`), nextSolvedBy);
-
-        let coins = me.coins ?? 0;
-        if (firstTime) coins += tile.question.coinReward || 0;
+        seCorrect();
+        const firstTime = (tile.solvedBy || []).length === 0;
+        const nextSolved = Array.from(new Set([...(tile.solvedBy || []), uid]));
+        await set(ref(db, `rooms/${GAME_NAME}/${roomId}/tiles/${idx}/solvedBy`), nextSolved);
         await set(ref(db, `rooms/${GAME_NAME}/${roomId}/players/${uid}/pos`), idx);
-        await set(ref(db, `rooms/${GAME_NAME}/${roomId}/players/${uid}/coins`), coins);
+        if (firstTime && tile.question.coinReward) {
+            seCoin();
+            await set(ref(db, `rooms/${GAME_NAME}/${roomId}/players/${uid}/coins`), (me.coins ?? 0) + tile.question.coinReward);
+        }
+        await set(ref(db, `rooms/${GAME_NAME}/${roomId}/announce`), {
+            id: Date.now(), text: `正解！ ${me.name}「${label}」（答え: ${tile.question.answers.join('/')}）`, kind: 'correct'
+        });
 
         if (idx === tiles.length - 1) {
-            await set(ref(db, `rooms/${GAME_NAME}/${roomId}/state`), {
-                ...roomState, status: 'finished', resultTitle: `${me.name} の勝利！`, resultDetail: 'ゴール到達'
-            });
+            seGoal();
+            await set(ref(db, `rooms/${GAME_NAME}/${roomId}/state`), { ...roomState, status: 'finished', resultTitle: `${me.name} の勝利！`, resultDetail: 'ゴール到達' });
+            return;
+        }
+        if (tile.isHappening) {
+            await triggerHappening(idx);
             return;
         }
     } else {
-        beep(220, 0.2);
-        const wasSolvedBefore = tile.revealed && (tile.solvedBy || []).length > 0;
-        if (wasSolvedBefore) {
-            // 他のプレイヤーにコイン1枚
-            for (const pid of Object.keys(players)) {
-                if (pid !== uid) {
-                    await set(ref(db, `rooms/${GAME_NAME}/${roomId}/players/${pid}/coins`), (players[pid].coins ?? 0) + 1);
-                }
+        seWrong();
+        const misses = { ...(roomState.missCounts || {}) };
+        misses[idx] = (misses[idx] || 0) + 1;
+        await set(ref(db, `rooms/${GAME_NAME}/${roomId}/state/missCounts`), misses);
+
+        if (tile.revealed && (tile.solvedBy || []).length > 0) {
+            seCoin();
+            for (const pid of order) {
+                if (pid !== uid) await set(ref(db, `rooms/${GAME_NAME}/${roomId}/players/${pid}/coins`), (players[pid].coins ?? 0) + 1);
             }
         }
+        await set(ref(db, `rooms/${GAME_NAME}/${roomId}/announce`), {
+            id: Date.now(), text: `不正解… ${me.name}「${label}」（答え: ${tile.question.answers.join('/')}）`, kind: 'wrong'
+        });
     }
 
     document.getElementById('answer-input').value = '';
-    await set(ref(db, `rooms/${GAME_NAME}/${roomId}/state`), {
-        ...roomState, phase: 'roll', turnPlayerId: nextTurn, pendingTileIdx: null, swappedThisTurn: false
-    });
+    await set(ref(db, `rooms/${GAME_NAME}/${roomId}/state`), { ...roomState, phase: 'roll', turnPlayerId: nextTurn, pendingTileIdx: null });
 }
 
-async function handleSwapQuestion() {
+async function triggerHappening(tileIdx) {
     const uid = myId();
-    const me = players[uid];
-    const idx = roomState.pendingTileIdx;
-    if ((me.coins ?? 0) < 1 || idx == null) return;
+    const order = Object.keys(players);
+    const nextTurn = order[(order.indexOf(uid) + 1) % order.length];
+    const items = [1, 2, 3, 4].map(lvl => pickJis1to4Kanji(dataset, lvl));
+    const goodEffect = pickWeighted(HAPPENING_GOOD_EFFECTS);
 
-    const oldAns = tiles[idx].question.answers.join(' / ');
-    const newQ = pickQuestion(roomState.theme, dataset);
-    await set(ref(db, `rooms/${GAME_NAME}/${roomId}/players/${uid}/coins`), (me.coins ?? 0) - 1);
-    await set(ref(db, `rooms/${GAME_NAME}/${roomId}/tiles/${idx}`), {
-        ...tiles[idx], jisLabel: newQ.jisLabel, question: newQ
+    const modal = document.getElementById('happening-modal');
+    const kanjisEl = document.getElementById('hap-kanjis');
+    document.getElementById('hap-effect').textContent = `正解で発動: ${goodEffect.label}`;
+    kanjisEl.innerHTML = '';
+
+    const finishHap = async (ok, kLevel = 1) => {
+        modal.classList.add('hidden');
+        const n = randRangeInt(kLevel, 2 ** (kLevel + 1));
+        if (ok) {
+            seCorrect();
+            if (goodEffect.id === 'card_hint') {
+                await set(ref(db, `rooms/${GAME_NAME}/${roomId}/players/${uid}/hintCards`), (players[uid].hintCards ?? 0) + 1);
+            } else if (goodEffect.id === 'card_swap') {
+                await set(ref(db, `rooms/${GAME_NAME}/${roomId}/players/${uid}/swapCards`), (players[uid].swapCards ?? 0) + 1);
+            } else if (goodEffect.id === 're_q') {
+                const targetIdx = tiles.findIndex((t, i) => i > 0 && t.revealed && (t.jisLabel === '1' || t.jisLabel === '2'));
+                if (targetIdx !== -1) {
+                    const newQ = pickQuestion(roomState.theme, dataset, new Set(tiles.map(t => t.question.prompt)));
+                    await set(ref(db, `rooms/${GAME_NAME}/${roomId}/tiles/${targetIdx}`), {
+                        ...tiles[targetIdx], revealed: false, jisLabel: newQ.jisLabel, question: newQ,
+                        history: [...(tiles[targetIdx].history || []), newQ.prompt]
+                    });
+                }
+            } else if (goodEffect.id === 'adv_n') {
+                const dest = Math.min(tiles.length - 1, (players[uid].pos ?? 0) + n);
+                const ans = prompt(`進んだ先「${tiles[dest].question.prompt}」の読みを入力（外すと取消）`);
+                if (ans && tiles[dest].question.answers.includes(toHiragana(ans))) {
+                    await set(ref(db, `rooms/${GAME_NAME}/${roomId}/players/${uid}/pos`), dest);
+                }
+            } else if (goodEffect.id === 'stop_other') {
+                const opp = order.find(id => id !== uid);
+                if (opp) await set(ref(db, `rooms/${GAME_NAME}/${roomId}/players/${opp}/stopMarker`), Math.max(1, 5 - kLevel));
+            }
+            await set(ref(db, `rooms/${GAME_NAME}/${roomId}/announce`), { id: Date.now(), text: `ハプニング成功: ${goodEffect.label}`, kind: 'correct' });
+        } else {
+            seWrong();
+            const bad = pickWeighted(HAPPENING_BAD_EFFECTS);
+            if (bad.id === 'self_start') await set(ref(db, `rooms/${GAME_NAME}/${roomId}/players/${uid}/pos`), 0);
+            else if (bad.id === 'self_back_n') await set(ref(db, `rooms/${GAME_NAME}/${roomId}/players/${uid}/pos`), Math.max(0, (players[uid].pos ?? 0) - n));
+            else if (bad.id === 'self_back_2n') await set(ref(db, `rooms/${GAME_NAME}/${roomId}/players/${uid}/pos`), Math.max(0, (players[uid].pos ?? 0) - 2 * n));
+            else if (bad.id.startsWith('stop_self_')) {
+                const m = Number(bad.id.slice(-1));
+                await set(ref(db, `rooms/${GAME_NAME}/${roomId}/players/${uid}/stopMarker`), m);
+            }
+            await set(ref(db, `rooms/${GAME_NAME}/${roomId}/announce`), { id: Date.now(), text: `ハプニング失敗: ${bad.label}`, kind: 'wrong' });
+        }
+        await set(ref(db, `rooms/${GAME_NAME}/${roomId}/state`), { ...roomState, phase: 'roll', turnPlayerId: nextTurn, pendingTileIdx: null });
+    };
+
+    items.forEach((it) => {
+        const btn = document.createElement('button');
+        btn.className = 'hap-kanji-btn';
+        btn.innerHTML = `<span class="hap-jis" style="--c:${JIS_COLORS[String(it.jis)]}">${it.jis}</span>${it.kanji}`;
+        btn.addEventListener('click', async () => {
+            const ans = prompt(`「${it.kanji}」の訓読みを入力`);
+            await finishHap(!!ans && it.answers.includes(toHiragana(ans)), it.jis);
+        });
+        kanjisEl.appendChild(btn);
     });
-    await set(ref(db, `rooms/${GAME_NAME}/${roomId}/state/swappedThisTurn`), true);
-    const logRef = push(ref(db, `rooms/${GAME_NAME}/${roomId}/logs`));
-    await set(logRef, { text: `${me.name} がコインで入替！前の答えは「${oldAns}」→ 新「${newQ.prompt}」` });
+    modal.classList.remove('hidden');
 }
+
+document.getElementById('swap-btn').addEventListener('click', async () => {
+    const uid = myId();
+    const idx = roomState.pendingTileIdx;
+    const oldAns = tiles[idx].question.answers.join('/');
+    const newQ = pickQuestion(roomState.theme, dataset, new Set(tiles.map(t => t.question.prompt)));
+    seCoin();
+    await set(ref(db, `rooms/${GAME_NAME}/${roomId}/players/${uid}/coins`), (players[uid].coins ?? 0) - 1);
+    await set(ref(db, `rooms/${GAME_NAME}/${roomId}/tiles/${idx}`), {
+        ...tiles[idx], jisLabel: newQ.jisLabel, question: newQ, history: [...(tiles[idx].history || []), newQ.prompt]
+    });
+    await set(ref(db, `rooms/${GAME_NAME}/${roomId}/announce`), { id: Date.now(), text: `入替！前の答え: ${oldAns}`, kind: 'neutral' });
+});
+
+document.getElementById('hint-card-btn').addEventListener('click', async () => {
+    const uid = myId();
+    const idx = roomState.pendingTileIdx;
+    const ans = tiles[idx].question.answers[0] || '';
+    const key = `${idx}_0`;
+    const cur = myHintReveals[key] || [];
+    const nextIdx = Array.from({ length: ans.length }, (_, i) => i).find(i => !cur.includes(i));
+    if (nextIdx !== undefined) myHintReveals[key] = [...cur, nextIdx];
+    await set(ref(db, `rooms/${GAME_NAME}/${roomId}/players/${uid}/hintCards`), Math.max(0, (players[uid].hintCards ?? 0) - 1));
+    updateHintDisplay(idx);
+    updateTurnUI();
+});
+
+document.getElementById('swap-card-btn').addEventListener('click', async () => {
+    const uid = myId();
+    const targetIdx = Number(prompt(`入れ替えるマス番号 (1〜${tiles.length - 1})`, String(roomState.pendingTileIdx)));
+    if (!tiles[targetIdx] || targetIdx === 0) return;
+    const oldAns = tiles[targetIdx].question.answers.join('/');
+    const newQ = pickQuestion(roomState.theme, dataset, new Set(tiles.map(t => t.question.prompt)));
+    await set(ref(db, `rooms/${GAME_NAME}/${roomId}/players/${uid}/swapCards`), Math.max(0, (players[uid].swapCards ?? 0) - 1));
+    await set(ref(db, `rooms/${GAME_NAME}/${roomId}/tiles/${targetIdx}`), {
+        ...tiles[targetIdx], jisLabel: newQ.jisLabel, question: newQ, history: [...(tiles[targetIdx].history || []), newQ.prompt]
+    });
+    await set(ref(db, `rooms/${GAME_NAME}/${roomId}/announce`), { id: Date.now(), text: `${targetIdx}マス入替（前答え: ${oldAns}）`, kind: 'neutral' });
+    updateTurnUI();
+});
 
 document.getElementById('room-btn').addEventListener('click', createOrJoinRoom);
 document.getElementById('host-start-btn').addEventListener('click', hostStartGame);
 document.getElementById('roll-btn').addEventListener('click', handleRollDice);
 document.getElementById('submit-ans-btn').addEventListener('click', handleSubmitAnswer);
-document.getElementById('swap-btn').addEventListener('click', handleSwapQuestion);
-document.getElementById('giveup-btn').addEventListener('click', async () => {
-    const me = players[myId()];
-    await set(ref(db, `rooms/${GAME_NAME}/${roomId}/state`), {
-        ...roomState, status: 'finished', resultTitle: 'ギブアップ', resultDetail: `${me?.name || ''} がギブアップしました`
-    });
-});
 document.getElementById('rematch-btn').addEventListener('click', hostStartGame);
+document.getElementById('giveup-btn').addEventListener('click', async () => {
+    await set(ref(db, `rooms/${GAME_NAME}/${roomId}/state`), { ...roomState, status: 'finished', resultTitle: 'ギブアップ', resultDetail: `${players[myId()]?.name} がギブアップ` });
+});
 document.getElementById('lobby-btn').addEventListener('click', async () => {
     if (roomId) {
         await remove(ref(db, `rooms/${GAME_NAME}/${roomId}/players/${myId()}`));
@@ -340,13 +534,9 @@ document.getElementById('lobby-btn').addEventListener('click', async () => {
     location.reload();
 });
 document.getElementById('leave-btn').addEventListener('click', () => location.reload());
-document.getElementById('mute-btn').addEventListener('click', e => {
-    isMuted = !isMuted;
-    e.currentTarget.textContent = isMuted ? '🔇' : '🔊';
-});
+document.getElementById('mute-btn').addEventListener('click', e => { isMuted = !isMuted; e.currentTarget.textContent = isMuted ? '🔇' : '🔊'; });
 
 loadSugorokuData().then((d) => {
     dataset = d;
     document.getElementById('load-status').textContent = `漢字 ${d.kanjiMap.size} 字 / 熟語 ${d.jukugoList.length} 語 読込完了`;
-    document.getElementById('roll-btn').disabled = false;
 });

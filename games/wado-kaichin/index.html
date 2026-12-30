@@ -14,9 +14,13 @@
             <span id="mode-badge" class="mode-badge">SOLO</span>
             <span id="progress">0 / 3</span>
             <span id="timer">00:00.0</span>
-            <button id="mute-btn" class="icon-btn" title="音量切替">🔊</button>
+            <button id="giveup-btn" class="danger-btn hidden" type="button">ギブアップ</button>
+            <button id="mute-btn" class="icon-btn" type="button" title="音量切替">🔊</button>
         </div>
     </header>
+
+    <!-- 常時表示プレイヤー一覧 -->
+    <aside id="players-bar" class="players-bar"></aside>
 
     <!-- ロビー -->
     <div id="start-screen" class="overlay">
@@ -36,11 +40,11 @@
 
                 <div id="online-room-box" class="online-room-box hidden">
                     <div class="room-row">
-                        <input id="room-code" type="text" placeholder="部屋コード（例: WADO01）" maxlength="16">
-                        <button id="create-room-btn" type="button" class="mini-btn">作成</button>
+                        <input id="room-code" type="text" placeholder="合言葉（部屋コード）" maxlength="20">
+                        <button id="create-room-btn" type="button" class="mini-btn">作成 / 参加</button>
                     </div>
-                    <input id="player-name" type="text" placeholder="あなたの名前（例: 太郎）" maxlength="12">
-                    <div id="room-status" class="room-status">部屋コードを入力して入室または作成</div>
+                    <input id="player-name" type="text" placeholder="あなたの名前" maxlength="14">
+                    <div id="room-status" class="room-status">合言葉を入力して「作成 / 参加」を押してください</div>
                 </div>
 
                 <label class="option-row">
@@ -48,44 +52,63 @@
                     <input id="question-count" type="number" min="1" value="3">
                 </label>
 
-                <label class="option-row toggle-row">
-                    <span>1問でも正解したらクリア</span>
-                    <input id="any-clear-toggle" type="checkbox">
+                <div class="option-col">
+                    <label class="option-row toggle-row">
+                        <span>n問正解したらクリアモード</span>
+                        <input id="n-clear-toggle" type="checkbox">
+                        <span class="toggle-ui"></span>
+                    </label>
+                    <label class="option-row" id="n-clear-target-row">
+                        <span>クリアに必要な正解数</span>
+                        <input id="n-clear-target" type="number" min="1" value="1">
+                    </label>
+                </div>
+
+                <label class="option-row toggle-row" id="single-solver-row">
+                    <span>1問につき1人まで（初期ON）</span>
+                    <input id="single-solver-toggle" type="checkbox" checked>
                     <span class="toggle-ui"></span>
                 </label>
             </div>
 
             <p id="loading-status" class="loading-status">熟語データを読み込み中...</p>
-            <button id="start-btn" class="primary-btn" disabled>ゲーム開始</button>
+            <button id="start-btn" class="primary-btn" type="button" disabled>ゲーム開始</button>
         </div>
     </div>
 
-    <!-- 対戦中の相手進捗バー -->
-    <div id="vs-bar" class="vs-bar hidden">
-        <div class="vs-side" id="vs-self">
-            <span class="vs-name">自分</span>
-            <span class="vs-stat">0問 / 00:00.0</span>
-        </div>
-        <div class="vs-divider">VS</div>
-        <div class="vs-side" id="vs-opponent">
-            <span class="vs-name">相手</span>
-            <span class="vs-stat">待機中...</span>
+    <!-- オンライン待機場 -->
+    <div id="waiting-screen" class="overlay hidden">
+        <div class="start-card">
+            <h2>待機場</h2>
+            <p id="waiting-room-label" class="desc">合言葉: -</p>
+            <div id="waiting-players" class="waiting-players"></div>
+            <p id="waiting-hint" class="loading-status">ホストが開始するのを待っています...</p>
+            <div class="waiting-actions">
+                <button id="host-start-btn" class="primary-btn hidden" type="button">ゲーム開始</button>
+                <button id="leave-room-btn" class="sub-btn" type="button">ロビーへ戻る</button>
+            </div>
         </div>
     </div>
 
-    <!-- クリア / 勝敗オーバーレイ -->
+    <!-- 結果オーバーレイ -->
     <div id="clear-screen" class="overlay hidden">
         <div class="clear-card">
             <div class="clear-badge" id="clear-badge">CLEAR!</div>
             <div id="vs-result-banner" class="vs-result-banner hidden"></div>
             <div class="clear-time" id="clear-time">00:00.0</div>
             <div id="clear-puzzles" class="clear-puzzles-grid"></div>
-            <button id="retry-btn" class="primary-btn">ロビーへ戻る</button>
+            <button id="retry-btn" class="primary-btn" type="button">ロビーへ戻る</button>
         </div>
     </div>
 
     <main class="game-layout">
         <section id="puzzles-area" class="puzzles-area"></section>
+
+        <!-- 誤答手書き共有トレイ（画面端） -->
+        <aside id="wrong-tray" class="wrong-tray" aria-label="誤答履歴">
+            <span class="wrong-tray-label">誤答</span>
+            <div id="wrong-tray-list" class="wrong-tray-list"></div>
+        </aside>
 
         <section class="handwriting-area">
             <div class="top-candidates-bar">
@@ -99,9 +122,9 @@
                     <canvas id="hw-canvas" width="420" height="420"></canvas>
                 </div>
                 <div class="hw-actions">
-                    <button id="confirm-btn" class="confirm-btn">確定</button>
-                    <button id="undo-btn" class="sub-btn">戻す</button>
-                    <button id="clear-btn" class="sub-btn">クリア</button>
+                    <button id="confirm-btn" class="confirm-btn" type="button">確定</button>
+                    <button id="undo-btn" class="sub-btn" type="button">戻す</button>
+                    <button id="clear-btn" class="sub-btn" type="button">クリア</button>
                 </div>
             </div>
         </section>

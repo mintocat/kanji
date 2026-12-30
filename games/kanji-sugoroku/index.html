@@ -92,25 +92,25 @@
         </div>
     </div>
 
-    <!-- 結果画面 -->
-    <div id="result-screen" class="overlay hidden">
-        <div class="lobby-card">
-            <h2 id="result-title">結果</h2>
-            <p id="result-detail" class="status"></p>
-            <div id="result-history" class="history-list hidden"></div>
-            <div class="btn-row">
-                <button id="rematch-btn" class="primary-btn" type="button">もう一度</button>
-                <button id="lobby-btn" class="sub-btn" type="button">ロビーへ戻る</button>
-            </div>
-        </div>
-    </div>
-
     <main class="game-main">
         <!-- 双六盤面 -->
         <section id="board" class="board-grid"></section>
 
+        <!-- ゲーム終了後の下部バー＆履歴 -->
+        <section id="end-actions-bar" class="end-actions-bar hidden">
+            <div class="end-summary">
+                <strong id="result-title">結果</strong>
+                <span id="result-detail"></span>
+            </div>
+            <div class="btn-row">
+                <button id="rematch-btn" class="primary-btn" type="button">もう一度</button>
+                <button id="lobby-btn" class="sub-btn" type="button">ロビーへ戻る</button>
+            </div>
+            <div id="result-history" class="history-list hidden"></div>
+        </section>
+
         <!-- 下部コントロール：3Dサイコロ・解答・カード・手書き -->
-        <section class="control-panel">
+        <section id="control-panel" class="control-panel">
             <div class="dice-box">
                 <div class="scene">
                     <div id="dice-3d" class="dice">

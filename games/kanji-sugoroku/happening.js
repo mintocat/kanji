@@ -5,10 +5,9 @@ import {
 } from './engine.js';
 
 let hapResolver = null;
-let stopResolver = null;
 let busy = false;
 
-export function initSharedModals(db, gameName, getRoomId, getMyName) {
+export function initHappeningModal(db, gameName, getRoomId, getMyName) {
     const hapInput = document.getElementById('hap-answer-input');
     const hapSubmit = document.getElementById('hap-submit-btn');
     const hapSkip = document.getElementById('hap-skip-btn');
@@ -25,22 +24,6 @@ export function initSharedModals(db, gameName, getRoomId, getMyName) {
         if (e.key === 'Enter' && !e.isComposing) hapSubmit.click();
     });
     hapSkip.addEventListener('click', () => hapResolver && hapResolver(''));
-
-    const stopInput = document.getElementById('stop-answer-input');
-    const stopSubmit = document.getElementById('stop-submit-btn');
-    const stopPass = document.getElementById('stop-pass-btn');
-    stopInput.addEventListener('input', async () => {
-        const roomId = getRoomId();
-        if (!roomId) return;
-        await set(ref(db, `rooms/${gameName}/${roomId}/typing`), {
-            name: getMyName(), text: stopInput.value, scope: 'stop', at: Date.now()
-        });
-    });
-    stopSubmit.addEventListener('click', () => stopResolver && stopResolver(stopInput.value));
-    stopInput.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' && !e.isComposing) stopSubmit.click();
-    });
-    stopPass.addEventListener('click', () => stopResolver && stopResolver(''));
 }
 
 export function renderSharedHappening(hapState, myId) {
@@ -59,58 +42,6 @@ export function renderSharedHappening(hapState, myId) {
     ).join('');
     document.getElementById('hap-controls-wrap').classList.toggle('hidden', hapState.actorId !== myId);
     modal.classList.remove('hidden');
-}
-
-export function renderSharedStop(stopState, myId) {
-    const stage = document.getElementById('stop-stage');
-    if (!stopState || !stopState.active) {
-        stage.classList.add('hidden');
-        return;
-    }
-    document.getElementById('stop-title').textContent = `${stopState.actorName} の足止め解除（${stopState.k}問中1問で解除）`;
-    document.getElementById('stop-items').innerHTML = (stopState.items || []).map(it =>
-        `<div class="stop-card">
-            <span class="jis" style="--c:${JIS_COLORS[String(it.jis)]}">${it.jis}</span>
-            <div class="kanji">${it.kanji}</div>
-        </div>`
-    ).join('');
-    document.getElementById('stop-controls').classList.toggle('hidden', stopState.actorId !== myId);
-    stage.classList.remove('hidden');
-}
-
-export async function runStopCheck(ctx, k) {
-    const { db, gameName, roomId, uid, order, players, dataset, sounds, animateMove } = ctx;
-    const items = Array.from({ length: k }, () => {
-        const pool = Array.from(dataset.kanjiMap.values()).filter(x => x.kunNoOkuri.length > 0);
-        const pick = pool[Math.floor(Math.random() * pool.length)] || { kanji: '木', jis: '1', answers: ['き'] };
-        return { kanji: pick.kanji, jis: pick.jis, answers: pick.kunNoOkuri };
-    });
-    const stopRef = ref(db, `rooms/${gameName}/${roomId}/stopState`);
-    await set(stopRef, { active: true, actorId: uid, actorName: players[uid]?.name || '', k, items });
-
-    document.getElementById('stop-answer-input').value = '';
-    const rawAns = await new Promise((resolve) => { stopResolver = resolve; });
-    stopResolver = null;
-    await remove(stopRef);
-    await remove(ref(db, `rooms/${gameName}/${roomId}/typing`));
-
-    const norm = toHiragana(rawAns);
-    const ok = norm && items.some(it => (it.answers || []).includes(norm));
-    const nextTurn = order[(order.indexOf(uid) + 1) % order.length];
-    if (ok) {
-        sounds.correct();
-        await set(ref(db, `rooms/${gameName}/${roomId}/players/${uid}/stopMarker`), 0);
-        await set(ref(db, `rooms/${gameName}/${roomId}/announce`), {
-            id: Date.now(), text: `${players[uid]?.name} が「${rawAns}」で足止め解除！`, kind: 'correct'
-        });
-        return false;
-    }
-    sounds.wrong();
-    await set(ref(db, `rooms/${gameName}/${roomId}/announce`), {
-        id: Date.now(), text: `${players[uid]?.name} は足止めで1回休み`, kind: 'wrong'
-    });
-    await set(ref(db, `rooms/${gameName}/${roomId}/state`), { ...ctx.roomState, phase: 'roll', turnPlayerId: nextTurn });
-    return true;
 }
 
 export async function runHappeningFlow(ctx) {
@@ -137,6 +68,7 @@ export async function runHappeningFlow(ctx) {
 
         const me = players[uid] || {};
         const opp = order.find(id => id !== uid);
+        const jisRates = roomState?.jisRates;
 
         if (matched.length > 0) {
             sounds.correct();
@@ -144,15 +76,17 @@ export async function runHappeningFlow(ctx) {
                 const c = choices[i];
                 const n = c.n;
                 if (c.effectId === 'card_hint') {
+                    sounds.coin();
                     await set(ref(db, `rooms/${gameName}/${roomId}/players/${uid}/hintCards`), (me.hintCards ?? 0) + 1);
                     logs.push(`${c.kanji}：一文字カード+1`);
                 } else if (c.effectId === 'card_swap') {
+                    sounds.coin();
                     await set(ref(db, `rooms/${gameName}/${roomId}/players/${uid}/swapCards`), (me.swapCards ?? 0) + 1);
                     logs.push(`${c.kanji}：入替カード+1`);
                 } else if (c.effectId === 're_q') {
                     const targetIdx = tiles.findIndex((t, idx) => idx > 0 && t.revealed && (t.jisLabel === '1' || t.jisLabel === '2'));
                     if (targetIdx !== -1) {
-                        const newQ = pickQuestion(roomState.theme, dataset, new Set(tiles.map(t => t.question?.prompt)));
+                        const newQ = pickQuestion(roomState.theme, dataset, new Set(tiles.map(t => t.question?.prompt)), jisRates);
                         await set(ref(db, `rooms/${gameName}/${roomId}/tiles/${targetIdx}`), {
                             ...tiles[targetIdx], revealed: false, jisLabel: newQ.jisLabel, question: newQ,
                             history: [...(tiles[targetIdx].history || []), newQ.prompt]

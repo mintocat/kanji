@@ -83,8 +83,9 @@ export function renderCenterStageView({ roomState, players, tiles, uid, typing, 
         const t = tiles[idx], q = t.question || {};
         const jis = normalizeJisLabel(t.jisLabel ?? q.jisLabel, '外');
         const modeNote = q.readingMode === 'kun' ? '（訓読み指定）' : (q.readingMode === 'hyogai-kun' ? '（表外訓読み）' : '');
+        const banner = roomState.happeningBanner ? `【${roomState.happeningBanner}】 ` : '';
         guideEl.textContent = isMyTurn ? `${idx}マス目の読みを入力してください` : `${turnName} が解答中`;
-        document.getElementById('stage-meta').textContent = `${turnName} / ${idx}マス目${modeNote}`;
+        document.getElementById('stage-meta').textContent = `${banner}${turnName} / ${idx}マス目${modeNote}`;
         document.getElementById('stage-hint').textContent = q.topNote || getTileHint(tiles, roomState, idx, myHintReveals, myLengthSample);
         const jisEl = document.getElementById('stage-jis');
         jisEl.textContent = jis;

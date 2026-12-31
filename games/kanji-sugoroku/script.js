@@ -289,18 +289,24 @@ async function handleRollDice() {
     try {
         const uid = myId(), startPos = players[uid]?.pos ?? 0, num = Math.floor(Math.random() * 6) + 1;
         playTone(440, 0.08, 'sine', 0.09, 0);
+
+        const path = buildMovePath(startPos, num, tiles.length - 1, roomState?.exactGoal !== false);
+        const dest = path[path.length - 1] ?? startPos;
+
+        await set(ref(db, `rooms/${GAME_NAME}/${roomId}/state`), {
+            ...roomState, phase: 'rolling', plannedTarget: dest, turnStartPos: startPos, happeningBanner: null
+        });
         const diceEl = document.getElementById('dice-3d');
         diceAngleX += 720; diceAngleY += 720;
         diceEl.style.transition = 'transform 0.9s cubic-bezier(0.2, 0.9, 0.3, 1.1)';
         diceEl.style.transform = `rotateX(${diceAngleX}deg) rotateY(${diceAngleY}deg) ${DICE_ROT[num]}`;
 
-        const path = buildMovePath(startPos, num, tiles.length - 1, roomState?.exactGoal !== false);
-        const dest = path[path.length - 1] ?? startPos;
+        await set(ref(db, `rooms/${GAME_NAME}/${roomId}/announce`), { id: Date.now(), text: `${players[uid].name} が ${num} ！`, kind: 'neutral' });
+        await sleep(1050);
+
         await set(ref(db, `rooms/${GAME_NAME}/${roomId}/state`), {
             ...roomState, phase: 'moving', plannedTarget: dest, turnStartPos: startPos, happeningBanner: null
         });
-        await set(ref(db, `rooms/${GAME_NAME}/${roomId}/announce`), { id: Date.now(), text: `${players[uid].name} が ${num} ！`, kind: 'neutral' });
-        await sleep(980);
         await animateMoveBroadcast(uid, startPos, path);
         sounds.arrive(); await sleep(320);
         await set(ref(db, `rooms/${GAME_NAME}/${roomId}/tiles/${dest}/revealed`), true);

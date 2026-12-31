@@ -1,10 +1,29 @@
 import { JIS_COLORS, normalizeJisLabel, buildHintString } from './engine.js';
 
+function getComplementaryColor(hex) {
+    const clean = (hex || '#666666').replace('#', '');
+    if (clean.length !== 6) return '#111111';
+    const r = 255 - parseInt(clean.slice(0, 2), 16);
+    const g = 255 - parseInt(clean.slice(2, 4), 16);
+    const b = 255 - parseInt(clean.slice(4, 6), 16);
+    return `rgb(${r}, ${g}, ${b})`;
+}
+
+function hexToRgba(hex, alpha = 0.22) {
+    const clean = (hex || '#666666').replace('#', '');
+    if (clean.length !== 6) return `rgba(102, 102, 102, ${alpha})`;
+    const r = parseInt(clean.slice(0, 2), 16);
+    const g = parseInt(clean.slice(2, 4), 16);
+    const b = parseInt(clean.slice(4, 6), 16);
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
 export function getTileHint(tiles, roomState, tileIdx, myHintReveals, myLengthSample) {
     const t = tiles[tileIdx];
     if (!t) return '';
     const q = t.question || {};
     const misses = roomState?.missCounts?.[tileIdx] || 0;
+    const manual = myHintReveals[`${tileIdx}_0`] || [];
 
     if (q.readingMode === 'hyogai-kun') {
         const suffix = q.okuriSuffix || '';
@@ -12,24 +31,24 @@ export function getTileHint(tiles, roomState, tileIdx, myHintReveals, myLengthSa
         const stemStr = suffix && rawStem.endsWith(suffix) ? rawStem.slice(0, -suffix.length) : rawStem;
         const stemLen = Math.max(1, Array.from(stemStr).length);
 
-        if (misses < 3) return roomState?.showLength ? `${'⚫︎'.repeat(stemLen)}${suffix}` : '';
-        const extraReveals = Math.floor(misses / 3) - 1;
-        const manual = myHintReveals[`${tileIdx}_0`] || [];
+        const autoCount = misses >= 3 ? Math.floor(misses / 3) - 1 : 0;
+        if (manual.length === 0 && autoCount <= 0) {
+            return roomState?.showLength ? `${'⚫︎'.repeat(stemLen)}${suffix}` : '';
+        }
         const indices = new Set(manual);
-        for (let k = 0; k < Math.min(extraReveals, stemLen); k++) indices.add(k);
+        for (let k = 0; k < Math.min(autoCount, stemLen); k++) indices.add(k);
         return buildHintString(stemStr, Array.from(indices), suffix);
     }
 
-    const manual = myHintReveals[`${tileIdx}_0`] || [];
-    if (roomState?.hintEnabled && misses >= 3) {
+    if (manual.length > 0 || (roomState?.hintEnabled && misses >= 3)) {
         const ans = q.answers?.[0] || '';
         const ansLen = Array.from(ans).length;
-        const autoRevealed = Math.floor(misses / 3);
+        const autoRevealed = (roomState?.hintEnabled && misses >= 3) ? Math.floor(misses / 3) : 0;
         const indices = new Set(manual);
         for (let k = 0; k < Math.min(autoRevealed, ansLen); k++) indices.add(k);
         return buildHintString(ans, Array.from(indices));
     }
-    if (manual.length > 0) return buildHintString(q.answers?.[0] || '', manual);
+
     if (roomState?.showLength) {
         const ansList = q.answers || [];
         if (!ansList.length) return '';
@@ -98,24 +117,41 @@ export function renderBoardView({ tiles, players, roomState, uid, colorOf, myHin
         }
         const t = item.tile, i = item.idx, q = t.question || {};
         const jisLabel = normalizeJisLabel(t.jisLabel ?? q.jisLabel, '外');
-        const tokens = Object.entries(players)
-            .filter(([, p]) => (p.pos ?? 0) === i)
-            .map(([pid, p]) => `<span class="token ${pid === uid ? 'me' : ''} ${roomState?.turnPlayerId === pid ? 'turn-wave' : ''}" style="--c:${p.color || colorOf(pid)}" title="${p.name}"></span>`).join('');
+        const standing = Object.entries(players).filter(([, p]) => (p.pos ?? 0) === i);
+
+        const tokens = standing.map(([pid, p]) => {
+            const baseColor = p.color || colorOf(pid);
+            const waveColor = getComplementaryColor(baseColor);
+            return `<span class="token ${pid === uid ? 'me' : ''} ${roomState?.turnPlayerId === pid ? 'turn-wave' : ''}" style="--c:${baseColor};--wave-c:${waveColor}" title="${p.name}"></span>`;
+        }).join('');
+
+        let tileStyle = '';
+        let hasPlayerClass = '';
+        if (standing.length > 0) {
+            hasPlayerClass = 'has-player';
+            const primaryColor = standing[0][1].color || colorOf(standing[0][0]);
+            tileStyle = `style="--hatch-c:${hexToRgba(primaryColor, 0.25)}"`;
+        }
+
+        const misses = roomState?.missCounts?.[i] || 0;
+        const missHtml = misses > 0 ? `<span class="tile-miss-count">${misses}</span>` : '';
+
         const text = t.revealed || isFinished ? (q.prompt || '？') : '？';
         const hintTop = t.revealed ? (q.topNote || getTileHint(tiles, roomState, i, myHintReveals, myLengthSample)) : '';
         const subAns = isFinished ? `<div class="tile-ans-sub">${formatFinishedReadingsHtml(q)}</div>` : '';
         const cls = [
-            'tile', isFinished ? 'finished-clickable' : '',
+            'tile', hasPlayerClass, isFinished ? 'finished-clickable' : '',
             i === tiles.length - 1 ? 'goal' : '', t.isHappening ? 'happening' : '',
             planned === i ? 'planned-target' : '', (me?.pos ?? 0) === i ? 'my-pos' : ''
         ].filter(Boolean).join(' ');
-        return `<div class="${cls}" data-idx="${i}">
+        return `<div class="${cls}" data-idx="${i}" ${tileStyle}>
             <span class="tile-num">${i === 0 ? '0' : i}${t.isHappening ? '★' : ''}</span>
             <span class="tile-jis" style="--jis-color:${JIS_COLORS[jisLabel] || '#666'}">${jisLabel}</span>
             <div class="tile-hint-top">${hintTop}</div>
             <div class="tile-kanji">${text}</div>
             ${subAns}
             <div class="tile-tokens">${tokens}</div>
+            ${missHtml}
         </div>`;
     }).join('');
 

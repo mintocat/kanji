@@ -60,9 +60,11 @@ export function renderCenterStageView({ roomState, players, tiles, uid, typing, 
     hwBox.classList.add('hidden');
     typingEl.classList.add('hidden');
 
-    if (roomState.phase === 'roll') {
-        guideEl.textContent = isMyTurn ? 'サイコロを振ってください' : `${turnName} がサイコロを待っています`;
-        if (!isMyTurn) { stage.classList.add('hidden'); return; }
+    if (roomState.phase === 'roll' || roomState.phase === 'rolling') {
+        guideEl.textContent = roomState.phase === 'rolling'
+            ? `${turnName} がサイコロを振っています…`
+            : (isMyTurn ? 'サイコロを振ってください' : `${turnName} がサイコロを待っています`);
+        if (!isMyTurn && roomState.phase === 'roll') { stage.classList.add('hidden'); return; }
         document.getElementById('stage-meta').textContent = `${turnName} の番（サイコロ）`;
         document.getElementById('stage-hint').textContent = '';
         diceWrap.classList.remove('hidden');

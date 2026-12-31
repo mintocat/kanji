@@ -8,6 +8,8 @@ export const JIS_COLORS = {
     '特殊': '#d53f8c'
 };
 
+export const DEFAULT_JIS_RATES = { '1': 20, '2': 20, '3': 20, '4': 20, '外': 20 };
+
 const RADICAL_MAP = {
     fish: ['魚'],
     bird: ['鳥'],
@@ -141,12 +143,32 @@ export async function loadSugorokuData() {
     return { kanjiMap, jukugoList };
 }
 
-export function pickQuestion(theme, data, usedPrompts = new Set()) {
+function pickByJisRates(candidates, jisRates) {
+    const rates = jisRates || DEFAULT_JIS_RATES;
+    const byJis = new Map();
+    for (const item of candidates) {
+        const key = normalizeJisLabel(item.jisLabel ?? item.jis, '外');
+        const bucket = key === '表外' || key === '特殊' ? '外' : key;
+        if (!byJis.has(bucket)) byJis.set(bucket, []);
+        byJis.get(bucket).push(item);
+    }
+    const entries = Array.from(byJis.entries()).map(([k, arr]) => [k, arr, Math.max(0, Number(rates[k] ?? 20))]);
+    const total = entries.reduce((s, [, , w]) => s + w, 0);
+    if (total <= 0) return candidates[Math.floor(Math.random() * candidates.length)];
+    let r = Math.random() * total;
+    for (const [, arr, w] of entries) {
+        r -= w;
+        if (r <= 0) return arr[Math.floor(Math.random() * arr.length)];
+    }
+    return candidates[Math.floor(Math.random() * candidates.length)];
+}
+
+export function pickQuestion(theme, data, usedPrompts = new Set(), jisRates = DEFAULT_JIS_RATES) {
     const baseTheme = theme.startsWith('hw-') ? theme.slice(3) : theme;
     if (baseTheme === 'jukugo') {
         const pool = data.jukugoList.filter(j => !usedPrompts.has(j.word));
         const src = pool.length ? pool : data.jukugoList;
-        const item = src[Math.floor(Math.random() * src.length)];
+        const item = pickByJisRates(src, jisRates);
         const jisLabel = normalizeJisLabel(item.jisLabel, '1');
         return {
             prompt: item.word, answers: item.readings, jisLabel,
@@ -165,7 +187,7 @@ export function pickQuestion(theme, data, usedPrompts = new Set()) {
         k => radicals.some(r => k.radical.includes(r)) && k.kunNoOkuri.length > 0
     );
     const src = pool.length ? pool : fallback;
-    const pick = src[Math.floor(Math.random() * src.length)];
+    const pick = pickByJisRates(src, jisRates);
     const jisLabel = normalizeJisLabel(pick.jis, '外');
     return {
         prompt: pick.kanji, answers: pick.kunNoOkuri, jisLabel,

@@ -28,7 +28,7 @@ export const HAPPENING_GOOD_EFFECTS = [
     { id: 'swap_pos', label: '相手1人と位置を入れ替える', weight: 1, jis: [3, 4] },
     { id: 'card_hint', label: '一文字分かるカードを入手', weight: 2, jis: [1, 2, 3, 4] },
     { id: 'card_swap', label: '入れ替えカードを入手', weight: 2, jis: [1, 2, 3, 4] },
-    { id: 'stop_other', label: '相手1人に足止めマーカー(5-k)を付与', weight: 2, jis: [1, 2, 3, 4] }
+    { id: 'stop_other', label: '相手1人に足止めマーカー(STOP)を付与', weight: 2, jis: [1, 2, 3, 4] }
 ];
 
 export const HAPPENING_BAD_EFFECTS = [
@@ -73,6 +73,14 @@ function splitCsvLine(line) {
     return out;
 }
 
+export function formatEffectText(template, { n = 1, k = 1 } = {}) {
+    const stopK = Math.max(1, 5 - k);
+    return template
+        .replace(/STOP/g, String(stopK))
+        .replace(/2n/g, String(2 * n))
+        .replace(/n/g, String(n));
+}
+
 export async function loadSugorokuData() {
     const kanjiMap = new Map();
     const jukugoList = [];
@@ -84,6 +92,8 @@ export async function loadSugorokuData() {
         for (let i = 1; i < lines.length; i++) {
             if (!lines[i].trim()) continue;
             const cols = splitCsvLine(lines[i]);
+            const col15 = (cols[15] || '').replace(/^"|"$/g, '').trim();
+            if (col15 === '簡体字') continue;
             const kanji = (cols[0] || '').trim();
             if (!kanji) continue;
             const onRaw = (cols[1] || '').replace(/^"|"$/g, '').trim();
@@ -101,7 +111,6 @@ export async function loadSugorokuData() {
 
     await loadKanjiCsv('../../data/JIS内.csv', '1');
     await loadKanjiCsv('../../data/JIS外.csv', '外');
-    if (kanjiMap.size <= 1) await loadKanjiCsv('../../data/JIS外漢検範囲内.csv', '外');
 
     const jRes = await fetch('../../data/jukugo.csv');
     if (jRes.ok) {
@@ -141,6 +150,7 @@ export function pickQuestion(theme, data, usedPrompts = new Set()) {
         const jisLabel = normalizeJisLabel(item.jisLabel, '1');
         return {
             prompt: item.word, answers: item.readings, jisLabel,
+            readingMode: 'any',
             on: '', kun: item.readings.join('、'), meaning: item.meaning,
             coinReward: jisLabel === '外' ? 3 : jisLabel === '4' ? 2 : jisLabel === '3' ? 1 : 0,
             isHandwriting: false
@@ -159,6 +169,7 @@ export function pickQuestion(theme, data, usedPrompts = new Set()) {
     const jisLabel = normalizeJisLabel(pick.jis, '外');
     return {
         prompt: pick.kanji, answers: pick.kunNoOkuri, jisLabel,
+        readingMode: 'kun',
         on: pick.on, kun: pick.kun, meaning: pick.meaning,
         coinReward: jisLabel === '外' ? 3 : jisLabel === '4' ? 2 : jisLabel === '3' ? 1 : 0,
         isHandwriting: theme.startsWith('hw-')
@@ -187,13 +198,31 @@ export function buildHappeningChoices(data) {
         const candidates = HAPPENING_GOOD_EFFECTS.filter(e => e.jis.includes(lvl));
         const eff = pickWeighted(candidates);
         const n = randRangeInt(lvl, 2 ** (lvl + 1));
-        const effText = eff.label.replace(/2n/g, String(2 * n)).replace(/n/g, String(n));
+        const stopK = Math.max(1, 5 - lvl);
         return {
             kanji: pick.kanji, jis: lvl, answers: pick.kunNoOkuri,
             on: pick.on, kun: pick.kun, meaning: pick.meaning,
-            effectId: eff.id, effectText: effText, n
+            effectId: eff.id, effectText: formatEffectText(eff.label, { n, k: lvl }),
+            n, stopK
         };
     });
+}
+
+export function buildMovePath(fromPos, steps, maxIdx, exactGoal) {
+    const path = [];
+    let cur = fromPos;
+    let dir = 1;
+    for (let i = 0; i < steps; i++) {
+        if (exactGoal && cur === maxIdx) dir = -1;
+        cur += dir;
+        if (!exactGoal && cur >= maxIdx) {
+            path.push(maxIdx);
+            break;
+        }
+        if (cur < 0) cur = 0;
+        path.push(cur);
+    }
+    return path;
 }
 
 export function buildHintString(answer, revealedIndices) {

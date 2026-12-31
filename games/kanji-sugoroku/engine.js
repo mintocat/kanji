@@ -4,6 +4,7 @@ export const JIS_COLORS = {
     '3': '#dd6b20',
     '4': '#c53030',
     '外': '#6b46c1',
+    '漢検外': '#6b46c1',
     '表外': '#d53f8c',
     '特殊': '#d53f8c'
 };
@@ -49,6 +50,7 @@ export function replaceSpecialKanji(str) {
 export function normalizeJisLabel(raw, fallback = '外') {
     const s = String(raw ?? '').trim();
     if (!s || s === 'undefined' || s === 'null') return fallback;
+    if (s.includes('漢検外')) return '漢検外';
     if (s.includes('表外')) return '表外';
     if (s.includes('特殊')) return '特殊';
     if (s.includes('4')) return '4';
@@ -59,12 +61,14 @@ export function normalizeJisLabel(raw, fallback = '外') {
     return s;
 }
 
-function stripCircledNumbers(str) {
-    return (str || '').replace(/[①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳]/g, '');
+function stripDecorations(str) {
+    return (str || '')
+        .replace(/[①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳]/g, '')
+        .replace(/▲/g, '');
 }
 
 export function toHiragana(str) {
-    return stripCircledNumbers(str || '')
+    return stripDecorations(str || '')
         .trim()
         .replace(/[－‐‑–—−]/g, '')
         .replace(/[\u30a1-\u30f6]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0x60))
@@ -72,7 +76,8 @@ export function toHiragana(str) {
 }
 
 function parseReadingTokens(raw) {
-    return stripCircledNumbers(raw || '')
+    return (raw || '')
+        .replace(/[①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳]/g, '')
         .split(/[,、／/]/)
         .map(s => s.trim())
         .filter(Boolean);
@@ -81,14 +86,15 @@ function parseReadingTokens(raw) {
 function buildOmoteKeys(raw) {
     const keys = new Set();
     for (const tok of parseReadingTokens(raw)) {
-        const m = tok.match(/^([^\(（]+)[\(（]([^\)）]+)[\)）]$/);
+        const clean = tok.replace(/▲/g, '');
+        const m = clean.match(/^([^\(（]+)[\(（]([^\)）]+)[\)）]$/);
         if (m) {
             const stem = toHiragana(m[1]);
             const okuri = toHiragana(m[2]);
             if (stem) keys.add(stem);
             if (stem && okuri) keys.add(stem + okuri);
         } else {
-            const full = toHiragana(tok);
+            const full = toHiragana(clean);
             if (full) keys.add(full);
         }
     }
@@ -96,13 +102,14 @@ function buildOmoteKeys(raw) {
 }
 
 function isOmoteReading(tok, omoteKeys) {
-    const m = tok.match(/^([^\(（]+)[\(（]([^\)）]+)[\)）]$/);
+    const clean = tok.replace(/▲/g, '');
+    const m = clean.match(/^([^\(（]+)[\(（]([^\)）]+)[\)）]$/);
     if (m) {
         const stem = toHiragana(m[1]);
         const full = toHiragana(m[1] + m[2]);
         return omoteKeys.has(stem) || omoteKeys.has(full);
     }
-    return omoteKeys.has(toHiragana(tok));
+    return omoteKeys.has(toHiragana(clean));
 }
 
 function splitCsvLine(line) {
@@ -160,8 +167,8 @@ export async function loadSugorokuData() {
             const kanji = replaceSpecialKanji((cols[0] || '').trim());
             if (!kanji) continue;
 
-            const onRaw = stripCircledNumbers((cols[1] || '').trim());
-            const kunRaw = stripCircledNumbers((cols[2] || '').trim());
+            const onRaw = (cols[1] || '').replace(/[①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳]/g, '').trim();
+            const kunRaw = (cols[2] || '').replace(/[①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳]/g, '').trim();
             const omoteOnKeys = buildOmoteKeys(cols[3] || '');
             const omoteKunKeys = buildOmoteKeys(cols[4] || '');
 
@@ -184,8 +191,8 @@ export async function loadSugorokuData() {
                 if (hyogaiKun.length > 0) {
                     hyogaiKunList.push({
                         kanji, kanken, meaning,
-                        on: hyogaiOn.join('、'),
-                        kun: hyogaiKun.join('、'),
+                        on: hyogaiOn.map(t => t.replace(/▲/g, '')).join('、'),
+                        kun: hyogaiKun.map(t => t.replace(/▲/g, '')).join('、'),
                         hyogaiKunTokens: hyogaiKun
                     });
                 }
@@ -205,13 +212,15 @@ export async function loadSugorokuData() {
             const rawWord = (cols[0] || '').trim();
             const wordCandidates = rawWord.split('・').map(s => replaceSpecialKanji(s.trim())).filter(Boolean);
             const word = wordCandidates[Math.floor(Math.random() * wordCandidates.length)] || rawWord;
-            const readings = (cols[1] || '').split(/[、,／/]/).map(toHiragana).filter(Boolean);
+            const rawReadingCol = cols[1] || '';
+            const hasKankengai = /▲/.test(rawReadingCol);
+            const readings = rawReadingCol.split(/[、,／/]/).map(toHiragana).filter(Boolean);
             const col4 = (cols[4] || '').trim();
             if (!word || readings.length === 0) continue;
 
             const isHyogaiYomi = col4 === '表外読み';
-            let jisLabel = isHyogaiYomi ? '表外' : calcJukugoJis(word, kanjiMap);
-            if (!isHyogaiYomi && (cols[5] || '').includes('当て字')) jisLabel = '特殊';
+            let jisLabel = hasKankengai ? '漢検外' : (isHyogaiYomi ? '表外' : calcJukugoJis(word, kanjiMap));
+            if (!hasKankengai && !isHyogaiYomi && (cols[5] || '').includes('当て字')) jisLabel = '特殊';
             jukugoList.push({ word, wordCandidates, readings, jisLabel, meaning: cols[2] || '', isHyogaiYomi });
         }
     }
@@ -239,7 +248,7 @@ function pickByJisRates(candidates, jisRates) {
     const byJis = new Map();
     for (const item of candidates) {
         const key = normalizeJisLabel(item.jisLabel ?? item.jis, '外');
-        const bucket = key === '表外' || key === '特殊' ? '外' : key;
+        const bucket = (key === '表外' || key === '特殊' || key === '漢検外') ? '外' : key;
         if (!byJis.has(bucket)) byJis.set(bucket, []);
         byJis.get(bucket).push(item);
     }
@@ -263,27 +272,30 @@ export function pickQuestion(theme, data, usedPrompts = new Set(), jisRates = DE
         const item = src[Math.floor(Math.random() * src.length)];
         const tokens = item.hyogaiKunTokens;
         const chosenTok = tokens[Math.floor(Math.random() * tokens.length)];
-        const m = chosenTok.match(/^([^\(（]+)[\(（]([^\)）]+)[\)）]$/);
+        const isKankengai = /▲/.test(chosenTok);
+        const cleanTok = chosenTok.replace(/▲/g, '');
+        const m = cleanTok.match(/^([^\(（]+)[\(（]([^\)）]+)[\)）]$/);
         const okuriSuffix = m ? toHiragana(m[2]) : '';
         const prompt = m ? `${item.kanji}${okuriSuffix}` : item.kanji;
-        const stem = toHiragana(m ? m[1] : chosenTok);
-        const full = toHiragana(chosenTok.replace(/[()（）]/g, ''));
+        const stem = toHiragana(m ? m[1] : cleanTok);
+        const full = toHiragana(cleanTok.replace(/[()（）]/g, ''));
         const chosenAnswers = Array.from(new Set([stem, full].filter(Boolean)));
         const otherHyogaiReadings = tokens
             .filter(t => t !== chosenTok)
             .flatMap(t => {
-                const tm = t.match(/^([^\(（]+)[\(（]([^\)）]+)[\)）]$/);
-                return tm ? [toHiragana(tm[1]), toHiragana(tm[1] + tm[2])] : [toHiragana(t)];
+                const ct = t.replace(/▲/g, '');
+                const tm = ct.match(/^([^\(（]+)[\(（]([^\)）]+)[\)）]$/);
+                return tm ? [toHiragana(tm[1]), toHiragana(tm[1] + tm[2])] : [toHiragana(ct)];
             })
             .filter(Boolean);
         return {
             prompt,
             answers: chosenAnswers,
             otherHyogaiReadings,
-            allHyogaiTokens: tokens,
-            chosenToken: chosenTok,
+            allHyogaiTokens: tokens.map(t => t.replace(/▲/g, '')),
+            chosenToken: cleanTok,
             okuriSuffix,
-            jisLabel: '表外',
+            jisLabel: isKankengai ? '漢検外' : '表外',
             readingMode: 'hyogai-kun',
             on: item.on, kun: item.kun, meaning: item.meaning,
             coinReward: 0, isHandwriting: false
@@ -296,7 +308,7 @@ export function pickQuestion(theme, data, usedPrompts = new Set(), jisRates = DE
         const item = (pool.length ? pool : list)[Math.floor(Math.random() * (pool.length ? pool.length : list.length))];
         const word = (item.wordCandidates || [item.word])[Math.floor(Math.random() * (item.wordCandidates || [item.word]).length)];
         return {
-            prompt: word, answers: item.readings, jisLabel: '表外',
+            prompt: word, answers: item.readings, jisLabel: item.jisLabel === '漢検外' ? '漢検外' : '表外',
             readingMode: 'any', on: '', kun: item.readings.join('、'), meaning: item.meaning,
             coinReward: 0, isHandwriting: false
         };
@@ -318,7 +330,7 @@ export function pickQuestion(theme, data, usedPrompts = new Set(), jisRates = DE
         const pool = data.jukugoList.filter(j => !usedPrompts.has(j.word));
         const item = pickByJisRates(pool.length ? pool : data.jukugoList, jisRates);
         const word = (item.wordCandidates || [item.word])[Math.floor(Math.random() * (item.wordCandidates || [item.word]).length)];
-        const jisLabel = calcJukugoJis(word, data.kanjiMap);
+        const jisLabel = item.jisLabel === '漢検外' ? '漢検外' : calcJukugoJis(word, data.kanjiMap);
         return {
             prompt: word, answers: item.readings, jisLabel, readingMode: 'any',
             on: '', kun: item.readings.join('、'), meaning: item.meaning,
@@ -400,7 +412,7 @@ export function buildMovePath(fromPos, steps, maxIdx, exactGoal) {
 }
 
 export function buildHintString(answer, revealedIndices, suffix = '') {
-    const base = Array.from(answer).map((ch, idx) => (revealedIndices.includes(idx) ? ch : '⚫︎')).join('');
+    const base = Array.from(answer || '').map((ch, idx) => (revealedIndices.includes(idx) ? ch : '⚫︎')).join('');
     return suffix ? `${base}${suffix}` : base;
 }
 

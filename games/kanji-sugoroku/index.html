@@ -14,6 +14,7 @@
         <div class="hud">
             <span id="turn-badge" class="badge">待機中</span>
             <button id="giveup-btn" class="danger-btn hidden" type="button">ギブアップ</button>
+            <button id="bgm-btn" class="icon-btn" type="button">♪ON</button>
             <button id="mute-btn" class="icon-btn" type="button">🔊</button>
         </div>
     </header>
@@ -58,7 +59,7 @@
                     </select>
                 </label>
                 <label class="row">
-                    <span>マス数（初期30）</span>
+                    <span>マス数（初期30・実際は+1）</span>
                     <input id="board-size" type="number" min="5" max="120" value="30">
                 </label>
                 <label class="row">
@@ -93,10 +94,8 @@
     </div>
 
     <main class="game-main">
-        <!-- 双六盤面 -->
         <section id="board" class="board-grid"></section>
 
-        <!-- ゲーム終了後の下部バー＆履歴 -->
         <section id="end-actions-bar" class="end-actions-bar hidden">
             <div class="end-summary">
                 <strong id="result-title">結果</strong>
@@ -106,10 +105,8 @@
                 <button id="rematch-btn" class="primary-btn" type="button">もう一度</button>
                 <button id="lobby-btn" class="sub-btn" type="button">ロビーへ戻る</button>
             </div>
-            <div id="result-history" class="history-list hidden"></div>
         </section>
 
-        <!-- 下部コントロール：3Dサイコロ・解答・カード・手書き -->
         <section id="control-panel" class="control-panel">
             <div class="dice-box">
                 <div class="scene">
@@ -147,23 +144,54 @@
         </section>
     </main>
 
-    <div id="live-typing" class="live-typing hidden"></div>
-    <div id="center-announce" class="center-announce hidden"></div>
-
-    <div id="happening-modal" class="overlay hidden">
-        <div class="lobby-card happening-card">
-            <h2 id="hap-title">ハプニングマス</h2>
-            <div id="hap-kanjis" class="hap-kanjis"></div>
-            <div class="hap-answer-row">
-                <input id="hap-answer-input" type="text" placeholder="どれかの漢字の訓読みを入力（Enter可）">
-                <button id="hap-submit-btn" class="ok-btn" type="button">判定</button>
+    <!-- 全員共有：着地時の中央半透明枠 -->
+    <div id="question-stage" class="stage-overlay hidden">
+        <div class="stage-card">
+            <div id="stage-meta" class="stage-meta"></div>
+            <div id="stage-hint" class="stage-hint"></div>
+            <div class="stage-kanji-wrap">
+                <span id="stage-jis" class="stage-jis"></span>
+                <div id="stage-kanji" class="stage-kanji"></div>
             </div>
-            <div id="hap-controls" class="btn-row">
-                <button id="hap-skip-btn" class="sub-btn" type="button">答えず終了（悪い効果）</button>
+            <div id="stage-typing" class="stage-typing"></div>
+        </div>
+    </div>
+
+    <!-- 全員共有：足止め解除モーダル -->
+    <div id="stop-stage" class="stage-overlay hidden">
+        <div class="stage-card">
+            <h2 id="stop-title">足止め解除</h2>
+            <div id="stop-items" class="stop-items"></div>
+            <div id="stop-typing" class="stage-typing"></div>
+            <div id="stop-controls" class="hap-answer-row hidden">
+                <input id="stop-answer-input" type="text" placeholder="どれか1つの読みを入力（Enter可）">
+                <button id="stop-submit-btn" class="ok-btn" type="button">解除</button>
+                <button id="stop-pass-btn" class="sub-btn" type="button">休み</button>
             </div>
         </div>
     </div>
 
+    <div id="center-announce" class="center-announce hidden"></div>
+
+    <!-- 全員共有：ハプニングモーダル -->
+    <div id="happening-modal" class="overlay hidden">
+        <div class="lobby-card happening-card">
+            <h2 id="hap-title">ハプニングマス</h2>
+            <div id="hap-kanjis" class="hap-kanjis"></div>
+            <div id="hap-typing" class="stage-typing"></div>
+            <div id="hap-controls-wrap" class="hidden">
+                <div class="hap-answer-row">
+                    <input id="hap-answer-input" type="text" placeholder="どれかの漢字の訓読みを入力（Enter可）">
+                    <button id="hap-submit-btn" class="ok-btn" type="button">判定</button>
+                </div>
+                <div class="btn-row">
+                    <button id="hap-skip-btn" class="sub-btn" type="button">答えず終了（悪い効果）</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- マス詳細モーダル -->
     <div id="tile-detail-modal" class="overlay hidden">
         <div class="lobby-card">
             <h2 id="detail-title"></h2>

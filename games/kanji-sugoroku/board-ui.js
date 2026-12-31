@@ -8,22 +8,25 @@ export function getTileHint(tiles, roomState, tileIdx, myHintReveals, myLengthSa
 
     if (q.readingMode === 'hyogai-kun') {
         const suffix = q.okuriSuffix || '';
-        const baseAns = q.answers?.[0] || '';
-        const stemLen = Math.max(1, baseAns.length - suffix.length);
+        const rawStem = q.answers?.[0] || '';
+        const stemStr = suffix && rawStem.endsWith(suffix) ? rawStem.slice(0, -suffix.length) : rawStem;
+        const stemLen = Math.max(1, Array.from(stemStr).length);
+
         if (misses < 3) return roomState?.showLength ? `${'⚫︎'.repeat(stemLen)}${suffix}` : '';
         const extraReveals = Math.floor(misses / 3) - 1;
         const manual = myHintReveals[`${tileIdx}_0`] || [];
         const indices = new Set(manual);
         for (let k = 0; k < Math.min(extraReveals, stemLen); k++) indices.add(k);
-        return buildHintString(baseAns.slice(0, stemLen), Array.from(indices), suffix);
+        return buildHintString(stemStr, Array.from(indices), suffix);
     }
 
     const manual = myHintReveals[`${tileIdx}_0`] || [];
     if (roomState?.hintEnabled && misses >= 3) {
         const ans = q.answers?.[0] || '';
+        const ansLen = Array.from(ans).length;
         const autoRevealed = Math.floor(misses / 3);
         const indices = new Set(manual);
-        for (let k = 0; k < Math.min(autoRevealed, ans.length); k++) indices.add(k);
+        for (let k = 0; k < Math.min(autoRevealed, ansLen); k++) indices.add(k);
         return buildHintString(ans, Array.from(indices));
     }
     if (manual.length > 0) return buildHintString(q.answers?.[0] || '', manual);

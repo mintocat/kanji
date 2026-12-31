@@ -10,7 +10,7 @@
 <body>
     <header class="top-bar">
         <a href="../../index.html" class="back-btn">← 戻る</a>
-        <h1>漢字双六</h1>
+        <h1 id="header-guide">漢字双六</h1>
         <div class="hud">
             <span id="turn-badge" class="badge">待機中</span>
             <button id="giveup-btn" class="danger-btn hidden" type="button">ギブアップ</button>
@@ -74,6 +74,16 @@
                     <span>ハプニングマス比率（%）</span>
                     <input id="happening-rate" type="number" min="0" max="80" value="20">
                 </label>
+                <fieldset class="jis-rates-box">
+                    <legend>JIS水準 出現率（初期：各20%）</legend>
+                    <div class="jis-rates-grid">
+                        <label>1水準 <input id="jis-rate-1" type="number" min="0" max="100" value="20"></label>
+                        <label>2水準 <input id="jis-rate-2" type="number" min="0" max="100" value="20"></label>
+                        <label>3水準 <input id="jis-rate-3" type="number" min="0" max="100" value="20"></label>
+                        <label>4水準 <input id="jis-rate-4" type="number" min="0" max="100" value="20"></label>
+                        <label>JIS外 <input id="jis-rate-外" type="number" min="0" max="100" value="20"></label>
+                    </div>
+                </fieldset>
             </div>
             <p id="load-status" class="status">CSVデータ読み込み中...</p>
             <p id="room-status" class="status">合言葉を入力して「作成 / 参加」を押してください</p>
@@ -106,9 +116,16 @@
                 <button id="lobby-btn" class="sub-btn" type="button">ロビーへ戻る</button>
             </div>
         </section>
+    </main>
 
-        <section id="control-panel" class="control-panel">
-            <div class="dice-box">
+    <!-- 全員共有：中央半透明ステージ（サイコロ / 問題 / 足止め） -->
+    <div id="center-stage" class="stage-overlay hidden">
+        <div class="stage-card">
+            <div id="stage-meta" class="stage-meta"></div>
+            <div id="stage-hint" class="stage-hint"></div>
+
+            <!-- 自分のサイコロ番のみ表示 -->
+            <div id="stage-dice-wrap" class="dice-box hidden">
                 <div class="scene">
                     <div id="dice-3d" class="dice">
                         <div class="face f1">1</div>
@@ -119,54 +136,35 @@
                         <div class="face f6">6</div>
                     </div>
                 </div>
-                <button id="roll-btn" class="primary-btn" type="button" disabled>サイコロを振る</button>
+                <button id="roll-btn" class="primary-btn" type="button">サイコロを振る</button>
             </div>
 
-            <div class="answer-box">
-                <div id="prompt-box" class="prompt-box">マスの到着を待っています</div>
-                <div id="hint-box" class="hint-box"></div>
-                <div class="answer-row">
-                    <input id="answer-input" type="text" placeholder="読みを入力（ひらがな/カタカナ・Enter可）" disabled>
-                    <button id="submit-ans-btn" class="ok-btn" type="button" disabled>解答</button>
-                    <button id="swap-btn" class="coin-btn" type="button" disabled>コイン入替 (1枚)</button>
-                    <button id="hint-card-btn" class="sub-btn" type="button" disabled>一文字カード</button>
-                    <button id="swap-card-btn" class="sub-btn" type="button" disabled>入替カード</button>
-                </div>
-            </div>
-
-            <div class="hw-box">
-                <div class="hw-head">
-                    <span>手書き（手書きテーマ用）</span>
-                    <button id="hw-clear-btn" class="mini-btn" type="button">消去</button>
-                </div>
-                <canvas id="hw-canvas" width="180" height="180"></canvas>
-            </div>
-        </section>
-    </main>
-
-    <!-- 全員共有：着地時の中央半透明枠 -->
-    <div id="question-stage" class="stage-overlay hidden">
-        <div class="stage-card">
-            <div id="stage-meta" class="stage-meta"></div>
-            <div id="stage-hint" class="stage-hint"></div>
-            <div class="stage-kanji-wrap">
+            <!-- 漢字／足止め問題表示 -->
+            <div id="stage-kanji-wrap" class="stage-kanji-wrap hidden">
                 <span id="stage-jis" class="stage-jis"></span>
                 <div id="stage-kanji" class="stage-kanji"></div>
             </div>
-            <div id="stage-typing" class="stage-typing"></div>
-        </div>
-    </div>
+            <div id="stage-stop-items" class="stop-items hidden"></div>
 
-    <!-- 全員共有：足止め解除モーダル -->
-    <div id="stop-stage" class="stage-overlay hidden">
-        <div class="stage-card">
-            <h2 id="stop-title">足止め解除</h2>
-            <div id="stop-items" class="stop-items"></div>
-            <div id="stop-typing" class="stage-typing"></div>
-            <div id="stop-controls" class="hap-answer-row hidden">
-                <input id="stop-answer-input" type="text" placeholder="どれか1つの読みを入力（Enter可）">
-                <button id="stop-submit-btn" class="ok-btn" type="button">解除</button>
-                <button id="stop-pass-btn" class="sub-btn" type="button">休み</button>
+            <!-- リアルタイム入力（他人は「名前：〜」、空でも「名前：」） -->
+            <div id="stage-typing" class="stage-typing hidden"></div>
+
+            <!-- 自分の解答コントロール（漢字の下に配置） -->
+            <div id="stage-answer-controls" class="stage-controls hidden">
+                <div class="answer-row">
+                    <input id="answer-input" type="text" placeholder="読みを入力（ひらがな/カタカナ・Enter可）">
+                    <button id="submit-ans-btn" class="ok-btn" type="button">解答</button>
+                    <button id="swap-btn" class="coin-btn" type="button">入替</button>
+                    <button id="hint-card-btn" class="sub-btn" type="button">一文字カード</button>
+                    <button id="swap-card-btn" class="sub-btn" type="button">入替カード</button>
+                </div>
+                <div id="hw-box" class="hw-box hidden">
+                    <div class="hw-head">
+                        <span>手書き</span>
+                        <button id="hw-clear-btn" class="mini-btn" type="button">消去</button>
+                    </div>
+                    <canvas id="hw-canvas" width="180" height="180"></canvas>
+                </div>
             </div>
         </div>
     </div>

@@ -56,6 +56,10 @@ const sounds = {
     arrive: () => playTone(587.33, 0.18, 'sine', 0.13, 0),
     correct: () => [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => playTone(f, 0.25, 'triangle', 0.15, i * 0.05)),
     wrong: () => [280, 210].forEach((f, i) => playTone(f, 0.18, 'sawtooth', 0.09, i * 0.09)),
+    altReading: () => {
+        playTone(659.25, 0.12, 'triangle', 0.14, 0);
+        playTone(523.25, 0.18, 'triangle', 0.14, 0.11);
+    },
     coin: () => [987.77, 1318.5].forEach((f, i) => playTone(f, 0.14, 'sine', 0.13, i * 0.06)),
     goal: () => [523.25, 659.25, 783.99, 1046.5, 1318.5, 1567.98].forEach((f, i) => playTone(f, 0.4, 'triangle', 0.16, i * 0.07))
 };
@@ -151,7 +155,8 @@ async function createOrJoinRoom() {
             hintEnabled: document.getElementById('hint-toggle').checked,
             showLength: document.getElementById('show-length-toggle').checked,
             happeningRate: Math.max(0, parseInt(document.getElementById('happening-rate').value, 10) || 20),
-            jisRates: readJisRatesFromLobby(), phase: 'roll', turnPlayerId: targetUid, missCounts: {}
+            jisRates: readJisRatesFromLobby(), phase: 'roll', turnPlayerId: targetUid, missCounts: {},
+            happeningBanner: null
         });
     }
 
@@ -271,7 +276,8 @@ async function hostStartGame() {
     myHintReveals = {}; myLengthSample = {}; lastStopSetupTurn = null;
     await set(ref(db, `rooms/${GAME_NAME}/${roomId}/state`), {
         ...roomState, status: 'playing', boardSize: size, theme, exactGoal, hintEnabled, showLength, happeningRate, jisRates,
-        phase: 'roll', turnPlayerId: Object.keys(players)[0] || myId(), pendingTileIdx: null, plannedTarget: null, turnStartPos: null, missCounts: {}
+        phase: 'roll', turnPlayerId: Object.keys(players)[0] || myId(), pendingTileIdx: null, plannedTarget: null, turnStartPos: null, missCounts: {},
+        happeningBanner: null
     });
     sounds.arrive();
     await set(ref(db, `rooms/${GAME_NAME}/${roomId}/announce`), { id: Date.now(), text: 'ゲーム開始！', kind: 'neutral' });
@@ -283,18 +289,24 @@ async function handleRollDice() {
     try {
         const uid = myId(), startPos = players[uid]?.pos ?? 0, num = Math.floor(Math.random() * 6) + 1;
         playTone(440, 0.08, 'sine', 0.09, 0);
-        diceAngleX += 360; diceAngleY += 360;
-        document.getElementById('dice-3d').style.transform = `rotateX(${diceAngleX}deg) rotateY(${diceAngleY}deg) ${DICE_ROT[num]}`;
+        const diceEl = document.getElementById('dice-3d');
+        diceAngleX += 720; diceAngleY += 720;
+        diceEl.style.transition = 'transform 0.9s cubic-bezier(0.2, 0.9, 0.3, 1.1)';
+        diceEl.style.transform = `rotateX(${diceAngleX}deg) rotateY(${diceAngleY}deg) ${DICE_ROT[num]}`;
 
         const path = buildMovePath(startPos, num, tiles.length - 1, roomState?.exactGoal !== false);
         const dest = path[path.length - 1] ?? startPos;
-        await set(ref(db, `rooms/${GAME_NAME}/${roomId}/state`), { ...roomState, phase: 'moving', plannedTarget: dest, turnStartPos: startPos });
+        await set(ref(db, `rooms/${GAME_NAME}/${roomId}/state`), {
+            ...roomState, phase: 'moving', plannedTarget: dest, turnStartPos: startPos, happeningBanner: null
+        });
         await set(ref(db, `rooms/${GAME_NAME}/${roomId}/announce`), { id: Date.now(), text: `${players[uid].name} が ${num} ！`, kind: 'neutral' });
-        await sleep(650);
+        await sleep(980);
         await animateMoveBroadcast(uid, startPos, path);
         sounds.arrive(); await sleep(320);
         await set(ref(db, `rooms/${GAME_NAME}/${roomId}/tiles/${dest}/revealed`), true);
-        await set(ref(db, `rooms/${GAME_NAME}/${roomId}/state`), { ...roomState, phase: 'answer', pendingTileIdx: dest, plannedTarget: null, turnStartPos: startPos });
+        await set(ref(db, `rooms/${GAME_NAME}/${roomId}/state`), {
+            ...roomState, phase: 'answer', pendingTileIdx: dest, plannedTarget: null, turnStartPos: startPos, happeningBanner: null
+        });
     } finally { busyGuard = false; }
 }
 
@@ -317,11 +329,11 @@ async function handleSubmitAnswer() {
                 sounds.correct();
                 await set(ref(db, `rooms/${GAME_NAME}/${roomId}/players/${uid}/stopMarker`), 0);
                 await set(ref(db, `rooms/${GAME_NAME}/${roomId}/announce`), { id: Date.now(), text: `${me.name} が足止め解除！`, kind: 'correct' });
-                await set(ref(db, `rooms/${GAME_NAME}/${roomId}/state`), { ...roomState, phase: 'roll' });
+                await set(ref(db, `rooms/${GAME_NAME}/${roomId}/state`), { ...roomState, phase: 'roll', happeningBanner: null });
             } else {
                 sounds.wrong();
                 await set(ref(db, `rooms/${GAME_NAME}/${roomId}/announce`), { id: Date.now(), text: `${me.name} は足止めで休み`, kind: 'wrong' });
-                await set(ref(db, `rooms/${GAME_NAME}/${roomId}/state`), { ...roomState, phase: 'roll', turnPlayerId: nextTurn });
+                await set(ref(db, `rooms/${GAME_NAME}/${roomId}/state`), { ...roomState, phase: 'roll', turnPlayerId: nextTurn, happeningBanner: null });
             }
             return;
         }
@@ -342,14 +354,14 @@ async function handleSubmitAnswer() {
         }
 
         if (!isCorrect && q.readingMode === 'hyogai-kun' && norm && (q.otherHyogaiReadings || []).includes(norm)) {
-            sounds.wrong();
-            await set(ref(db, `rooms/${GAME_NAME}/${roomId}/announce`), { id: Date.now(), text: '別の読みで！', kind: 'wrong' });
+            sounds.altReading();
+            await set(ref(db, `rooms/${GAME_NAME}/${roomId}/announce`), { id: Date.now(), text: '別の読みで！', kind: 'alt-reading' });
             return;
         }
         if (!isCorrect && (roomState.theme === 'jukugo' || roomState.theme === 'hyogai-yomi') && norm) {
             if (findOtherJukugoReadings(q.prompt || '', dataset?.jukugoList || []).has(norm)) {
-                sounds.wrong();
-                await set(ref(db, `rooms/${GAME_NAME}/${roomId}/announce`), { id: Date.now(), text: '別の読みで！', kind: 'wrong' });
+                sounds.altReading();
+                await set(ref(db, `rooms/${GAME_NAME}/${roomId}/announce`), { id: Date.now(), text: '別の読みで！', kind: 'alt-reading' });
                 return;
             }
         }
@@ -369,10 +381,10 @@ async function handleSubmitAnswer() {
 
             if (idx === tiles.length - 1) {
                 sounds.goal();
-                await set(ref(db, `rooms/${GAME_NAME}/${roomId}/state`), { ...roomState, status: 'finished', phase: 'finished', resultTitle: `${me.name} の勝利！`, resultDetail: 'ゴール到達' });
+                await set(ref(db, `rooms/${GAME_NAME}/${roomId}/state`), { ...roomState, status: 'finished', phase: 'finished', resultTitle: `${me.name} の勝利！`, resultDetail: 'ゴール到達', happeningBanner: null });
                 return;
             }
-            if (tile.isHappening) {
+            if (!roomState.happeningBanner && tile.isHappening) {
                 await set(ref(db, `rooms/${GAME_NAME}/${roomId}/state`), { ...roomState, phase: 'happening', pendingTileIdx: idx });
                 await runHappeningFlow({ db, gameName: GAME_NAME, roomId, uid, order, players, tiles, dataset, roomState, sounds, animateMove: animateMoveBroadcast });
                 return;
@@ -395,7 +407,9 @@ async function handleSubmitAnswer() {
             await set(ref(db, `rooms/${GAME_NAME}/${roomId}/announce`), { id: Date.now(), text: `不正解… ${me.name}「${label}」`, kind: 'wrong' });
         }
 
-        await set(ref(db, `rooms/${GAME_NAME}/${roomId}/state`), { ...roomState, phase: 'roll', turnPlayerId: nextTurn, pendingTileIdx: null, turnStartPos: null });
+        await set(ref(db, `rooms/${GAME_NAME}/${roomId}/state`), {
+            ...roomState, phase: 'roll', turnPlayerId: nextTurn, pendingTileIdx: null, turnStartPos: null, happeningBanner: null
+        });
     } finally { busyGuard = false; }
 }
 
@@ -454,7 +468,7 @@ document.getElementById('roll-btn').addEventListener('click', handleRollDice);
 document.getElementById('submit-ans-btn').addEventListener('click', () => { if (Date.now() >= enterLockUntil) { enterLockUntil = Date.now() + 1000; handleSubmitAnswer(); } });
 document.getElementById('rematch-btn').addEventListener('click', hostStartGame);
 document.getElementById('giveup-btn').addEventListener('click', async () => {
-    await set(ref(db, `rooms/${GAME_NAME}/${roomId}/state`), { ...roomState, status: 'finished', phase: 'finished', resultTitle: 'ギブアップ', resultDetail: `${players[myId()]?.name} がギブアップ` });
+    await set(ref(db, `rooms/${GAME_NAME}/${roomId}/state`), { ...roomState, status: 'finished', phase: 'finished', resultTitle: 'ギブアップ', resultDetail: `${players[myId()]?.name} がギブアップ`, happeningBanner: null });
 });
 document.getElementById('lobby-btn').addEventListener('click', async () => {
     if (roomId) {
